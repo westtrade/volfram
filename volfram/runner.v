@@ -444,22 +444,36 @@ pub fn (r &MoleculerRunner) overwrite_from_env(obj map[string]Dyn, prefix string
 		}
 	}
 
-	// `MOL_`-переменные — только на корневом уровне.
+	// `MOL_`-переменные — только на корневом уровне (JS: `MOL_`).
+	//
+	// Дополнительно принимается префикс `MOLECULER_` — те же переменные под
+	// полным именем фреймворка, чтобы конфигурации, написанные для MoleculerJS,
+	// работали без правок. Если заданы оба варианта, побеждает `MOL_`
+	// (он разбирается последним).
 	if prefix == '' {
-		mut env_keys := []string{}
-		for k in r.env.keys() {
-			if k.starts_with('MOL_') {
-				env_keys << k
+		for env_prefix in runner_env_prefixes {
+			mut env_keys := []string{}
+			for k in r.env.keys() {
+				if k.starts_with(env_prefix) {
+					env_keys << k
+				}
 			}
-		}
-		env_keys.sort()
-		for key in env_keys {
-			dotted := runner_env_to_path(key[4..])
-			dot_set(mut out, dotted, normalize_env_value(r.env[key])) or { continue }
+			env_keys.sort()
+			for key in env_keys {
+				dotted := runner_env_to_path(key[env_prefix.len..])
+				dot_set(mut out, dotted, normalize_env_value(r.env[key])) or { continue }
+			}
 		}
 	}
 	return out
 }
+
+// runner_env_prefixes — префиксы переменных окружения на корневом уровне.
+//
+// `MOL_` — родной префикс MoleculerJS (совместимость с существующими
+// конфигурациями сохраняется при переименовании пакета); `MOLECULER_` —
+// полное имя, разбирается первым и перекрывается коротким вариантом.
+pub const runner_env_prefixes = ['MOLECULER_', 'MOL_']
 
 // runner_env_to_path — `DB__HOST` → `db.host`, `CIRCUIT_BREAKER__ENABLED` →
 // `circuitBreaker.enabled` (JS: `toLocaleLowerCase` + camelCase).

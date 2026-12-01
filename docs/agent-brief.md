@@ -1,7 +1,7 @@
 # Бриф для агента-портера
 
 Ты переносишь фреймворк **MoleculerJS** (JavaScript) на язык **V 0.5.2**.
-Проект: `/home/io/workspace/vlang/volfram` — единый V-пакет `volfram`.
+Проект: `/home/io/workspace/vlang/vanadium` — единый V-пакет `volfram`.
 
 - JS-референс (только чтение): `references/moleculer/src/…` — в git не попадает.
 - V-пакет: `volfram/` (плоский: имя файла = путь JS, где `/` → `_`, `-` → `_`).
@@ -19,7 +19,7 @@
 
 1. Изолированная копия (чтобы не мешать параллельным агентам):
    ```bash
-   cd /home/io/workspace/vlang/volfram
+   cd /home/io/workspace/vlang/vanadium
    mkdir -p .tmp/agents/<ИМЯ> && rsync -a --exclude .tmp --exclude references --exclude bin --exclude .git ./ .tmp/agents/<ИМЯ>/
    ```
 2. Пиши файлы в `.tmp/agents/<ИМЯ>/volfram/`.
@@ -29,8 +29,8 @@
    timeout 120 v -o .tmp/build/<тест> volfram/<файл>_test.v && ./.tmp/build/<тест>
    ```
    `v test` в этом окружении сломан — только так.
-4. В конце скопируй **только свои** файлы (исходник + тест) в `/home/io/workspace/vlang/volfram/volfram/`.
-5. Проверь на живом пакете: `cd /home/io/workspace/vlang/volfram && timeout 200 bash scripts/run_tests.sh` — твои тесты должны быть ✓.
+4. В конце скопируй **только свои** файлы (исходник + тест) в `/home/io/workspace/vlang/vanadium/volfram/`.
+5. Проверь на живом пакете: `cd /home/io/workspace/vlang/vanadium && timeout 200 bash scripts/run_tests.sh` — твои тесты должны быть ✓.
 
 ## Запреты
 

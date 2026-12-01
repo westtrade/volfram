@@ -259,6 +259,33 @@ fn test_runner_overwrite_from_env() {
 	assert as_string(as_map(out['db'])['host']) == 'db.local'
 }
 
+fn test_runner_env_prefix_moleculer() {
+	// Полное имя фреймворка тоже принимается: конфигурации, написанные для
+	// MoleculerJS, работают без правок.
+	mut r := new_moleculer_runner_with('/tmp', runner_test_env({
+		'MOLECULER_DB__HOST':           'db.full'
+		'MOLECULER_CIRCUIT_BREAKER__ENABLED': 'false'
+	}), &RunnerTestFactory{
+		broker: &RunnerTestBroker{}
+	})
+	mut cfg := map[string]Dyn{}
+	out := r.overwrite_from_env(cfg, '')
+	assert as_string(as_map(out['db'])['host']) == 'db.full'
+	assert !as_bool(as_map(out['circuitBreaker'])['enabled'])
+}
+
+fn test_runner_env_short_prefix_wins() {
+	// `MOL_` — родной префикс MoleculerJS и приоритетнее длинного варианта.
+	mut r := new_moleculer_runner_with('/tmp', runner_test_env({
+		'MOLECULER_NAMESPACE': 'long'
+		'MOL_NAMESPACE':       'short'
+	}), &RunnerTestFactory{
+		broker: &RunnerTestBroker{}
+	})
+	out := r.overwrite_from_env(map[string]Dyn{}, '')
+	assert as_string(out['namespace']) == 'short'
+}
+
 fn test_runner_merge_options_applies_flags() {
 	mut broker := &RunnerTestBroker{}
 	mut factory := &RunnerTestFactory{
