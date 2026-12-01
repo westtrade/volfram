@@ -20,7 +20,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 JS_SRC = ROOT / "references" / "moleculer" / "src"
-V_DIR = ROOT / "vanadium"
+V_DIR = ROOT / "volfram"
 LEVELS_DOC = ROOT / "docs" / "dependency-levels.md"
 
 
@@ -51,7 +51,7 @@ def v_candidates(rel: Path) -> list[str]:
 def v_lookup(name: str) -> Path | None:
     """Найти V-файл по имени: сначала в корне пакета, затем в подпакетах.
 
-    После разбиения на подпакеты (`vanadium/core`, `vanadium/mid`, `vanadium/top`)
+    После разбиения на подпакеты (`volfram/core`, `volfram/mid`, `volfram/top`)
     файлы лежат во вложенных каталогах, поэтому поиск рекурсивный.
     """
     direct = V_DIR / name

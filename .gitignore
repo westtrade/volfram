@@ -4,3 +4,7 @@
 # Build artefacts and scratch space
 /bin/
 /.tmp/
+
+# Python cache
+__pycache__/
+*.pyc

@@ -71,7 +71,7 @@ fn (s MathService) multiply(params map[string]json2.Any) !map[string]json2.Any {
 
 // --- ТЕСТОВАЯ СРЕДА ---
 fn main() {
-    println('🚀 Vanadium Playground started')
+    println('🚀 Volfram Playground started')
     mut broker := Broker{}
     
     // Регистрация всех методов MathService

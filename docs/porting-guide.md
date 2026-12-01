@@ -1,17 +1,17 @@
-# Правила порта MoleculerJS → Vanadium
+# Правила порта MoleculerJS → Volfram
 
 **Целевая версия референса: MoleculerJS `0.15.2`** (коммит `008129c3`, 2026-09-07).
 Версия обязательна в шапке каждого файла порта, в сообщении каждого коммита и в
 комментариях к отклонениям: «порт MoleculerJS 0.15.2». При смене референса —
 сначала обновить константы `broker_moleculer_version` / `broker_protocol_version`
-в `vanadium/service_broker.v`, затем этот документ.
+в `volfram/service_broker.v`, затем этот документ.
 
 Документ обязателен для каждого, кто переносит очередной файл. Отклонения — только с записью в
 `docs/migration-status.md`, раздел «Принятые решения».
 
 ## 1. Раскладка пакета
 
-Весь порт — **один V-пакет `vanadium`** в каталоге `vanadium/`. Подкаталогов нет: V запрещает
+Весь порт — **один V-пакет `volfram`** в каталоге `volfram/`. Подкаталогов нет: V запрещает
 циклические импорты между пакетами, а в MoleculerJS почти всё ссылается друг на друга
 (`registry` ↔ `service` ↔ `broker`).
 
@@ -19,15 +19,15 @@
 
 | JS | V |
 | --- | --- |
-| `src/utils.js` | `vanadium/utils.v` |
-| `vanadium/packets.js` | `vanadium/packets.v` |
-| `src/registry/endpoint.js` | `vanadium/registry_endpoint.v` |
-| `src/registry/discoverers/local.js` | `vanadium/registry_discoverers_local.v` |
-| `src/serializers/json-extended.js` | `vanadium/serializers_json_extended.v` |
-| `src/transporters/tcp/parser.js` | `vanadium/transporters_tcp_parser.v` |
-| `src/middlewares/transmit/compression.js` | `vanadium/middlewares_transmit_compression.v` |
-| `src/metrics/reporters/prometheus.js` | `vanadium/metrics_reporters_prometheus.v` |
-| `src/service-broker.js` | `vanadium/service_broker.v` |
+| `src/utils.js` | `volfram/utils.v` |
+| `volfram/packets.js` | `volfram/packets.v` |
+| `src/registry/endpoint.js` | `volfram/registry_endpoint.v` |
+| `src/registry/discoverers/local.js` | `volfram/registry_discoverers_local.v` |
+| `src/serializers/json-extended.js` | `volfram/serializers_json_extended.v` |
+| `src/transporters/tcp/parser.js` | `volfram/transporters_tcp_parser.v` |
+| `src/middlewares/transmit/compression.js` | `volfram/middlewares_transmit_compression.v` |
+| `src/metrics/reporters/prometheus.js` | `volfram/metrics_reporters_prometheus.v` |
+| `src/service-broker.js` | `volfram/service_broker.v` |
 
 Один JS-файл → один V-файл. Тест: `<то же имя>_test.v`.
 
@@ -54,7 +54,7 @@ V не имеет пространств имён, все типы пакета 
 
 ## 3. Модель значений
 
-Единственный «динамический» тип — `pub interface Dyn {}` (объявлен в `vanadium/errors.v`).
+Единственный «динамический» тип — `pub interface Dyn {}` (объявлен в `volfram/errors.v`).
 
 ```v
 data := map[string]Dyn{'level': Dyn(10), 'nodeID': Dyn('node-1')}   // касты ОБЯЗАТЕЛЬНЫ на всех значениях
@@ -103,17 +103,17 @@ if v is int { n := v as int }
 
 ## 6. Ошибки
 
-`MoleculerError` (`vanadium/errors.v`) — единственный тип ошибки. Конструкторы — функции.
+`MoleculerError` (`volfram/errors.v`) — единственный тип ошибки. Конструкторы — функции.
 Новый код возвращает `!T`, а внутри `return IError(moleculer_error(...))`.
 
 **Важно:** `IError(err)` работает только при конкретном `T` (`!string`, `!int`, `!Node`).
 Для `!Dyn` ошибка молча упаковывается в `Dyn` как значение — используй `!AnyValue`
-(`vanadium/result.v`, `any_value(v)`, результат читается как `.value`).
+(`volfram/result.v`, `any_value(v)`, результат читается как `.value`).
 
 ## 7. Проверка
 
 ```bash
-v -check-syntax vanadium/<файл>.v     # синтаксис (работает без main)
+v -check-syntax volfram/<файл>.v     # синтаксис (работает без main)
 bash scripts/run_tests.sh             # все тесты (v test сломан в этом окружении)
 v -o .tmp/build/probe .tmp/probe/main.v   # сборка пакета снаружи
 ```
@@ -121,7 +121,7 @@ v -o .tmp/build/probe .tmp/probe/main.v   # сборка пакета снару
 `make test`, `make check`, `make check-constants` — агрегаты.
 
 `make coverage` (`scripts/coverage.py`) сверяет `references/moleculer/src/**/*.js` с каталогом
-`vanadium/`: файл считается перенесённым, если одноимённый `.v` существует и содержит больше одной
+`volfram/`: файл считается перенесённым, если одноимённый `.v` существует и содержит больше одной
 содержательной строки (заглушка не считается). `--missing` печатает остаток по уровням, `--list` —
 все файлы со статусом.
 
@@ -161,5 +161,5 @@ v -o .tmp/build/probe .tmp/probe/main.v   # сборка пакета снару
 | 20 | `f64.trunc()/abs()` линкуются в несуществующие C-символы | `math.trunc`, `math.abs` |
 | 21 | `v fmt` не работает (read-only VROOT) | форматировать вручную |
 
-Полезные хелперы, уже готовые в `vanadium/utils.v`: `as_map`, `as_array`, `as_string`,
+Полезные хелперы, уже готовые в `volfram/utils.v`: `as_map`, `as_array`, `as_string`,
 `as_int`, `as_bool`, `match`, `humanize`, `generate_token`, `uniq`, `dot_set`, `safety_object`.

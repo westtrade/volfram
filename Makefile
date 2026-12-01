@@ -1,13 +1,13 @@
 .PHONY: all help dev watch test build run prod clean fmt check coverage
 
 # Переменные
-BINARY_NAME = vanadium
+BINARY_NAME = volfram
 BUILD_DIR   = bin
 
 all: help
 
 help:
-	@echo "🌿 Vanadium - Moleculer для V"
+	@echo "🌿 Volfram - Moleculer для V"
 	@echo ""
 	@echo "Использование:"
 	@echo "  make dev       - Запуск песочницы (playground) с автоперезагрузкой (TDD)"
@@ -49,7 +49,7 @@ fmt:
 
 # Проверка синтаксиса всех .v файлов + тесты (v check в V 0.5.2 отсутствует)
 check:
-	@for f in playground.v vanadium/*.v vanadium/*/*.v; do \
+	@for f in playground.v volfram/*.v volfram/*/*.v; do \
 		v -check-syntax "$$f" || exit 1; \
 	done
 	@echo "✓ Синтаксис в порядке"

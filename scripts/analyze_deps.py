@@ -114,7 +114,7 @@ def main():
 
     lines = []
     total = sum(1 for _ in files)
-    lines.append("# План переноса MoleculerJS → Vanadium\n")
+    lines.append("# План переноса MoleculerJS → Volfram\n")
     lines.append(f"Файлов в `src/` референса: **{total}**; компонент сильной связности: **{len(sccs)}**.\n")
     lines.append("Уровень 0 — файлы, не зависящие ни от одного другого файла репозитория (только от внешних пакетов и `node:*`).\n")
     lines.append("Каждый следующий уровень зависит только от предыдущих. Переносим строго по уровням.\n")

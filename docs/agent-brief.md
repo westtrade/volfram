@@ -1,11 +1,11 @@
 # Бриф для агента-портера
 
 Ты переносишь фреймворк **MoleculerJS** (JavaScript) на язык **V 0.5.2**.
-Проект: `/home/io/workspace/vlang/vanadium` — единый V-пакет `vanadium`.
+Проект: `/home/io/workspace/vlang/volfram` — единый V-пакет `volfram`.
 
 - JS-референс (только чтение): `references/moleculer/src/…` — в git не попадает.
-- V-пакет: `vanadium/` (плоский: имя файла = путь JS, где `/` → `_`, `-` → `_`).
-  Пример: `src/registry/endpoint-list.js` → `vanadium/registry_endpoint_list.v`.
+- V-пакет: `volfram/` (плоский: имя файла = путь JS, где `/` → `_`, `-` → `_`).
+  Пример: `src/registry/endpoint-list.js` → `volfram/registry_endpoint_list.v`.
 - Правила переноса и **21 жёсткое ограничение V 0.5.2**: `docs/porting-guide.md` (прочитай §3 и §9!).
 - Что уже готово: `docs/migration-status.md`.
 
@@ -19,22 +19,22 @@
 
 1. Изолированная копия (чтобы не мешать параллельным агентам):
    ```bash
-   cd /home/io/workspace/vlang/vanadium
+   cd /home/io/workspace/vlang/volfram
    mkdir -p .tmp/agents/<ИМЯ> && rsync -a --exclude .tmp --exclude references --exclude bin --exclude .git ./ .tmp/agents/<ИМЯ>/
    ```
-2. Пиши файлы в `.tmp/agents/<ИМЯ>/vanadium/`.
+2. Пиши файлы в `.tmp/agents/<ИМЯ>/volfram/`.
 3. Проверяй **всегда под `timeout`** (компилятор иногда зависает без сообщения):
    ```bash
-   timeout 120 v -check-syntax vanadium/<файл>.v
-   timeout 120 v -o .tmp/build/<тест> vanadium/<файл>_test.v && ./.tmp/build/<тест>
+   timeout 120 v -check-syntax volfram/<файл>.v
+   timeout 120 v -o .tmp/build/<тест> volfram/<файл>_test.v && ./.tmp/build/<тест>
    ```
    `v test` в этом окружении сломан — только так.
-4. В конце скопируй **только свои** файлы (исходник + тест) в `/home/io/workspace/vlang/vanadium/vanadium/`.
-5. Проверь на живом пакете: `cd /home/io/workspace/vlang/vanadium && timeout 200 bash scripts/run_tests.sh` — твои тесты должны быть ✓.
+4. В конце скопируй **только свои** файлы (исходник + тест) в `/home/io/workspace/vlang/volfram/volfram/`.
+5. Проверь на живом пакете: `cd /home/io/workspace/vlang/volfram && timeout 200 bash scripts/run_tests.sh` — твои тесты должны быть ✓.
 
 ## Запреты
 
-- Не правь `docs/`, `Makefile`, `scripts/`, `.gitignore` и **чужие** файлы в `vanadium/` — это делает координатор.
+- Не правь `docs/`, `Makefile`, `scripts/`, `.gitignore` и **чужие** файлы в `volfram/` — это делает координатор.
 - Не трогай `references/` (только чтение).
 - Не заводи глобальное состояние (`__global` запрещён).
 

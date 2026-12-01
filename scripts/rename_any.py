@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-TARGETS = sorted(ROOT.glob("vanadium/**/*.v")) + [
+TARGETS = sorted(ROOT.glob("volfram/**/*.v")) + [
     ROOT / "docs" / "porting-guide.md",
     ROOT / "docs" / "agent-brief.md",
 ]

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Прогон unit-тестов Vanadium без `v test`.
+# Прогон unit-тестов Volfram без `v test`.
 #
 # Почему не `v test`: в этом окружении V установлен в read-only каталог
 # ($VROOT/cmd/tools), и `vtest` не может создать там временный C-каталог:
@@ -8,7 +8,7 @@
 #
 # Прогон параллельный: каждая тестовая программа — отдельная сборка пакета
 # (~20 с, пик ~900 MB), поэтому последовательный прогон 133 файлов занимал
-# ~45 минут. Параллельность задаётся VANADIUM_JOBS (по умолчанию 2).
+# ~45 минут. Параллельность задаётся VOLFRAM_JOBS (по умолчанию 2).
 
 # Жёсткие таймауты обязательны: при внутренней ошибке компилятора V 0.5.2
 # (например `'string' has no member named '__v_sum_type_tag__'`) он пытается
@@ -24,31 +24,31 @@ mkdir -p "$BUILD_DIR"
 # Защита от зависания машины.
 #
 # Лимит адресного пространства на процесс (по умолчанию 8 GiB, переопределяется
-# VANADIUM_MEM_KB) и НИКОГДА -no-memory-limit: при реальном OOM он позволяет
+# VOLFRAM_MEM_KB) и НИКОГДА -no-memory-limit: при реальном OOM он позволяет
 # компилятору съесть всю RAM и подвесить систему. Историческая справка: пакет
 # когда-то требовал 15.6 GB из-за квадратичного роста `__v3_autostr`; после
-# явных `str()` в `vanadium/zz_str_overrides.v` — 866 MB. Если лимит снова
+# явных `str()` в `volfram/zz_str_overrides.v` — 866 MB. Если лимит снова
 # начал упираться, значит появилась структура с `Dyn`-полем без `str()`.
-JOBS="${VANADIUM_JOBS:-2}"
+JOBS="${VOLFRAM_JOBS:-2}"
 # Общий бюджет памяти на ВСЕ параллельные сборки. Раньше лимит задавался
 # на процесс (8 GiB) при 4 заданиях — это 32 GiB на 30 GB RAM, и машина
 # подвисала. Теперь делим общий бюджет на число заданий.
-TOTAL_KB="${VANADIUM_TOTAL_KB:-10485760}" # 10 GiB на весь прогон
-MEM_KB="${VANADIUM_MEM_KB:-$((TOTAL_KB / JOBS))}"
-COMPILE_TIMEOUT="${VANADIUM_COMPILE_TIMEOUT:-300}" # секунд на сборку одного файла
-RUN_TIMEOUT="${VANADIUM_RUN_TIMEOUT:-120}"        # секунд на прогон одного файла
+TOTAL_KB="${VOLFRAM_TOTAL_KB:-10485760}" # 10 GiB на весь прогон
+MEM_KB="${VOLFRAM_MEM_KB:-$((TOTAL_KB / JOBS))}"
+COMPILE_TIMEOUT="${VOLFRAM_COMPILE_TIMEOUT:-300}" # секунд на сборку одного файла
+RUN_TIMEOUT="${VOLFRAM_RUN_TIMEOUT:-120}"        # секунд на прогон одного файла
 ulimit -v "$MEM_KB" 2>/dev/null || echo "⚠ не удалось выставить ulimit -v $MEM_KB"
 
-# Тесты ищутся и в корне пакета, и в подпакетах (vanadium/core, vanadium/mid, ...).
+# Тесты ищутся и в корне пакета, и в подпакетах (volfram/core, volfram/mid, ...).
 test_files() {
-	for f in vanadium/*_test.v vanadium/*/*_test.v; do
+	for f in volfram/*_test.v volfram/*/*_test.v; do
 		[ -e "$f" ] && printf '%s\n' "$f"
 	done
 }
 
 # Имя бинаря включает подпакет, чтобы core/errors_test и top/errors_test не сталкивались.
 binary_name() {
-	printf '%s' "$1" | sed -e 's|^vanadium/||' -e 's|\.v$||' -e 's|/|_|g'
+	printf '%s' "$1" | sed -e 's|^volfram/||' -e 's|\.v$||' -e 's|/|_|g'
 }
 
 # run_one — собрать и запустить один тестовый файл.
@@ -93,7 +93,7 @@ done < <(test_files)
 
 count="${#selected[@]}"
 if [ "$count" -eq 0 ]; then
-	echo "Тестов не найдено (vanadium/**/*_test.v)"
+	echo "Тестов не найдено (volfram/**/*_test.v)"
 	exit 1
 fi
 
@@ -152,7 +152,7 @@ done
 if [ "$oom" -ne 0 ]; then
 	echo "⚠ $oom из $count сборок упёрлись в лимит памяти."
 	echo "  Проверьте, не появилась ли структура с Dyn-полем без явного str()"
-	echo "  (см. vanadium/zz_str_overrides.v и docs/migration-status.md)."
+	echo "  (см. volfram/zz_str_overrides.v и docs/migration-status.md)."
 	echo "  Не снимайте лимит через -no-memory-limit — это вешает машину."
 fi
 
