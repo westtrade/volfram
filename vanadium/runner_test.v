@@ -63,9 +63,11 @@ mut:
 	seen   []map[string]Dyn
 }
 
-fn (mut f RunnerTestFactory) create(options map[string]Dyn) RunnerBroker {
+fn (mut f RunnerTestFactory) create(options map[string]Dyn, out &RunnerBroker) ! {
 	f.seen << options.clone()
-	return f.broker
+	unsafe {
+		*out = RunnerBroker(f.broker)
+	}
 }
 
 fn runner_test_env(extra map[string]string) map[string]string {
@@ -306,7 +308,7 @@ fn test_runner_load_services_from_cli_paths() {
 		broker: broker
 	}
 	mut r := new_moleculer_runner_with(dir, runner_test_env(map[string]string{}), factory)
-	r.broker = factory.create(map[string]Dyn{})
+	factory.create(map[string]Dyn{}, &r.broker) or { panic(err) }
 	r.service_paths = ['posts.service.js']
 	loaded := r.load_services()
 	assert loaded.len == 1
@@ -322,7 +324,7 @@ fn test_runner_load_services_shorthand_name() {
 		broker: broker
 	}
 	mut r := new_moleculer_runner_with(dir, runner_test_env(map[string]string{}), factory)
-	r.broker = factory.create(map[string]Dyn{})
+	factory.create(map[string]Dyn{}, &r.broker) or { panic(err) }
 	r.service_paths = ['users']
 	loaded := r.load_services()
 	assert loaded.len == 1
@@ -341,7 +343,7 @@ fn test_runner_load_services_servicedir_env() {
 	mut env := runner_test_env(map[string]string{})
 	env['SERVICEDIR'] = os.join_path(dir, 'services')
 	mut r := new_moleculer_runner_with(dir, env, factory)
-	r.broker = factory.create(map[string]Dyn{})
+	factory.create(map[string]Dyn{}, &r.broker) or { panic(err) }
 	r.load_services()
 	assert broker.services_loaded == 1
 	assert broker.loaded.len == 1
@@ -357,7 +359,7 @@ fn test_runner_load_services_skipping_pattern() {
 		broker: broker
 	}
 	mut r := new_moleculer_runner_with(dir, runner_test_env(map[string]string{}), factory)
-	r.broker = factory.create(map[string]Dyn{})
+	factory.create(map[string]Dyn{}, &r.broker) or { panic(err) }
 	r.service_paths = ['*.service.js', '!b.service.js']
 	loaded := r.load_services()
 	assert loaded.len == 1
@@ -373,14 +375,13 @@ fn test_runner_start_broker_and_restart() {
 		broker: broker
 	}
 	mut r := new_moleculer_runner_with(dir, runner_test_env(map[string]string{}), factory)
-	b := r.run() or { panic(err) }
+	r.run() or { panic(err) }
 	assert broker.started
 	assert factory.seen.len >= 1
 	assert as_string(r.config['logLevel']) == 'warn'
 	r.restart_broker() or { panic(err) }
 	assert broker.stopped
 	assert broker.started
-	_ = b
 	os.rmdir_all(dir) or {}
 }
 
@@ -393,11 +394,9 @@ fn test_runner_start_propagates_broker_error() {
 		broker: broker
 	}
 	mut r := new_moleculer_runner_with(dir, runner_test_env(map[string]string{}), factory)
-	if _ := r.run() {
-		assert false, 'ожидалась ошибка start failed'
-	} else {
-		assert err.msg() == 'start failed'
-	}
+	mut caught := ''
+	r.run() or { caught = err.msg() }
+	assert caught == 'start failed'
 	os.rmdir_all(dir) or {}
 }
 
@@ -431,3 +430,4 @@ fn test_runner_load_npm_module_unsupported() {
 fn (x &RunnerTestBroker) str() string {
 	return 'RunnerTestBroker'
 }
+

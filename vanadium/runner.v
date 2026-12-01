@@ -82,8 +82,16 @@ mut:
 }
 
 // RunnerBrokerFactory — создание брокера по опциям.
+//
+// Отличие от JS: `createBroker(opts)` возвращает готового брокера, а здесь
+// результат кладётся в `out`. Причина — баг V 0.5.2: при копировании
+// интерфейсного значения (возврат из метода фабрики в переменную или поле)
+// теряется `_typ`, и вызов любого метода падает с
+// `interface method ... not implemented`. Присваивание из КОНКРЕТНОГО типа
+// (внутри реализации фабрики) работает корректно.
 pub interface RunnerBrokerFactory {
-	create(options map[string]Dyn) RunnerBroker
+mut:
+	create(options map[string]Dyn, out &RunnerBroker) !
 }
 
 // MoleculerRunner — раннер (JS: class MoleculerRunner).
@@ -772,45 +780,47 @@ pub fn (mut r MoleculerRunner) start_workers(instances int) ! {
 }
 
 // start_broker — создать брокера, загрузить сервисы и запустить (JS: `startBroker`).
-pub fn (mut r MoleculerRunner) start_broker() !RunnerBroker {
+//
+// В JS метод возвращает брокера; здесь результат доступен через поле `broker`
+// (см. комментарий к `RunnerBrokerFactory.create` про потерю `_typ`).
+pub fn (mut r MoleculerRunner) start_broker() ! {
 	if isnil(r.factory) {
 		return error('Runner broker factory is not set')
 	}
 	options := r.config.clone()
-	r.broker = r.factory.create(options)
+	r.factory.create(options, &r.broker)!
 	r.load_services()
 	if r.watch_folders.len > 0 {
 		// JS: `this.broker.runner.folders = this.watchFolders` — поле раннера.
 		r.info('watching ${r.watch_folders.len} folders')
 	}
 	r.broker.start()!
-	return r.broker
 }
 
 // run — полный цикл без разбора аргументов (JS: `_run`).
-pub fn (mut r MoleculerRunner) run() !RunnerBroker {
+pub fn (mut r MoleculerRunner) run() ! {
 	r.load_env_file()
 	config_from_file := r.load_config_file()!
 	r.merge_options(config_from_file)
-	return r.start_broker()
+	r.start_broker()!
 }
 
 // restart_broker — остановить и запустить заново (JS: `restartBroker`).
-pub fn (mut r MoleculerRunner) restart_broker() !RunnerBroker {
+pub fn (mut r MoleculerRunner) restart_broker() ! {
 	if !isnil(r.broker) {
 		r.broker.stop() or { r.error(err.msg()) }
 	}
-	return r.run()
+	r.run()!
 }
 
 // start — точка входа (JS: `start(args)`).
-pub fn (mut r MoleculerRunner) start(args []string) !RunnerBroker {
+pub fn (mut r MoleculerRunner) start(args []string) ! {
 	r.process_flags(args)
 	if r.flags.has_instances {
 		// JS: кластерные воркеры при `--instances`.
 		r.start_workers(r.flags.instances)!
 	}
-	return r.run()
+	r.run()!
 }
 
 // stop_signals — имена сигналов остановки (JS: `stopSignals`).
