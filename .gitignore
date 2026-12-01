@@ -1,0 +1,6 @@
+# Local reference checkouts (read-only sources, never committed)
+/references/
+
+# Build artefacts and scratch space
+/bin/
+/.tmp/
