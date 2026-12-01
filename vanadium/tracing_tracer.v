@@ -304,6 +304,16 @@ pub fn tracer_opts_from_map(opts map[string]Dyn) TracerOptions {
 			o.rate_limit = as_f64(v)
 		}
 	}
+	// JS: `errorFields` входит в `defaultsDeep` конструктора — умолчание
+	// проставляется здесь, чтобы `tracer_opts_from_map` уже отдавал готовые
+	// опции (как `this.opts` в JS).
+	if o.error_fields.len == 0 {
+		mut fields := []string{}
+		for f in tracer_default_error_fields {
+			fields << f
+		}
+		o.error_fields = fields
+	}
 	return o
 }
 

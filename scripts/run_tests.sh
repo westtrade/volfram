@@ -59,7 +59,9 @@ run_one() {
 	local name log
 	name="$(binary_name "$f")"
 	log="$BUILD_DIR/$name.compile.log"
-	if ! v -skip-unused -o "$BUILD_DIR/$name" "$f" >"$log" 2>&1; then
+	timeout "$COMPILE_TIMEOUT" v -skip-unused -o "$BUILD_DIR/$name" "$f" >"$log" 2>&1
+	local rc=$?
+	if [ "$rc" -ne 0 ]; then
 		if [ "$rc" -eq 124 ]; then
 			printf 'timeout\n' >"$BUILD_DIR/$name.result"
 		elif grep -qE "could not allocate|memory usage reached|Cannot allocate memory" "$log"; then
