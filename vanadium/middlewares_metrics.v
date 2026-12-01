@@ -424,11 +424,22 @@ pub fn (m &MetricsMiddleware) transporter_receive(size int) {
 
 // middleware — готовый `Middleware` для брокера.
 pub fn (m &MetricsMiddleware) middleware() Middleware {
+	// Method value (`m.local_action`) для методов с параметром-алиасом
+	// `ActionHandler` ломает cgen в V 0.5.2: в обёртке метода печатается
+	// внутреннее представление типа (`fn_ptr:Optional_...|Context*`).
+	// Поэтому хуки оборачиваются явными замыканиями.
+	mm := m
 	return Middleware{
 		name:          'Metrics'
-		local_action:  m.local_action
-		remote_action: m.remote_action
-		local_event:   m.local_event
+		local_action:  fn [mm] (next ActionHandler, action Dyn) ActionHandler {
+			return mm.local_action(next, action)
+		}
+		remote_action: fn [mm] (next ActionHandler, action Dyn) ActionHandler {
+			return mm.remote_action(next, action)
+		}
+		local_event:   fn [mm] (next ActionHandler, event Dyn) EventHandler {
+			return mm.local_event(next, event)
+		}
 	}
 }
 

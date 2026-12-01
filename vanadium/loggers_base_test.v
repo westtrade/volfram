@@ -127,8 +127,13 @@ fn test_init_and_stop() {
 	})
 	// JS: this.broker = loggerFactory.broker
 	assert as_string(l.broker) == 'broker-1'
-	if l.logger_factory is LoggerFactoryRef {
-		assert as_string(l.logger_factory.ref_broker()) == 'broker-1'
+	// Проверка идёт через локальную копию: cgen неверно сужает тип
+	// `l.logger_factory` (поле-`Dyn`) и передаёт в dispatch-функцию
+	// `&Dyn` вместо `&LoggerFactoryRef` (src.c: passing argument 1 ...
+	// from incompatible pointer type).
+	factory := l.logger_factory
+	if factory is LoggerFactoryRef {
+		assert as_string(factory.ref_broker()) == 'broker-1'
 	} else {
 		assert false
 	}

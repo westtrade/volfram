@@ -101,7 +101,9 @@ fn test_resolve_transporter_map_invalid_type() {
 fn test_resolve_transporter_returns_existing_instance() {
 	base := new_transporter_base(none)
 	res := resolve_transporter(Dyn(base))!
-	assert res.value is &TransporterBase
+	// `is &TransporterBase` V 0.5.2 не понимает (`unknown type`); для Dyn,
+	// хранящего указатель, работает проверка без амперсанда.
+	assert res.value is TransporterBase
 }
 
 fn test_is_transporter_instance_false_for_plain_values() {

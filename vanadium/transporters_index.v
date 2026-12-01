@@ -59,9 +59,11 @@ pub fn invalid_transporter_error(name string) MoleculerError {
 // is_transporter_instance — `isInheritedClass(opt, Transporters.Base)`:
 // проверяем, что значение — конкретная реализация транспорта.
 pub fn is_transporter_instance(v Dyn) bool {
-	if v is TransporterFake || v is TransporterNATS || v is TransporterMQTT || v is TransporterRedis
-		|| v is TransporterAMQP || v is TransporterAMQP10 || v is TransporterKafka
-		|| v is TcpTransporter {
+	// JS: `isInheritedClass(opt, Transporters.Base)` — базовый класс тоже
+	// считается транспортом (`Base` входит в `Transporters`).
+	if v is TransporterBase || v is TransporterFake || v is TransporterNATS
+		|| v is TransporterMQTT || v is TransporterRedis || v is TransporterAMQP
+		|| v is TransporterAMQP10 || v is TransporterKafka || v is TcpTransporter {
 		return true
 	}
 	return false
@@ -69,7 +71,9 @@ pub fn is_transporter_instance(v Dyn) bool {
 
 // transporter_type_of — имя типа значения (для сообщений об ошибках и тестов).
 pub fn transporter_type_of(v Dyn) string {
-	if v is TransporterFake {
+	if v is TransporterBase {
+		return 'Base'
+	} else if v is TransporterFake {
 		return 'Fake'
 	} else if v is TransporterNATS {
 		return 'NATS'
