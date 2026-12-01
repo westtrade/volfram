@@ -40,8 +40,9 @@
 
 Срез на **2026-12-01**: перенесено **133 из 133 файлов (100%)**, плюс точки входа
 (`vanadium/index.v`, `vanadium/index_types.v`). Все 13 уровней закрыты
-(`python3 scripts/coverage.py` → 133/133). Идёт финальный полный прогон тестов;
-подробности — `docs/migration-status.md`.
+(`python3 scripts/coverage.py` → 133/133). **Полный прогон тестов зелёный**:
+`bash scripts/run_tests.sh` → «Все 132 тестовых файлов прошли» (exit 0).
+Подробности — `docs/migration-status.md`.
 
 Волна 2 закрыта: стратегии (`random`, `round-robin`, `latency`, `cpu-usage`), реестр
 (`endpoint-action`, `endpoint-event`, `endpoint-list`, `discoverers/local`), сериализаторы/валидаторы
