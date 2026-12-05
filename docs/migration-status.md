@@ -1,7 +1,10 @@
 # Статус миграции MoleculerJS → Volfram
 
-Срез на **2026-12-01** (волны 0–9 закрыты: перенесены **все 133 файла** `src/` + точки входа;
-**полный прогон тестов зелёный**).
+Срез на **2026-12-05**. Перенесены **все 133 файла** `src/` и точки входа;
+проведён второй этап доводки: совместимость, безопасность, производительность и жизненный
+цикл ресурсов. **Все 134 нативных тестовых файла и TCP-interop с MoleculerJS зелёные.**
+Файловое покрытие не означает 100% production-готовности: незавершённые интеграции перечислены
+в разделе «Что осталось реализовать».
 
 - **Референс:** [moleculerjs/moleculer](https://github.com/moleculerjs/moleculer) v0.15.2, коммит `008129c3` (2026-09-07).
   Локальная копия — `references/moleculer` (каталог в `.gitignore`, в репозиторий не попадает).
@@ -27,23 +30,65 @@
 | Показатель | Значение |
 | --- | --- |
 | Файлов JS перенесено | **133 из 133 — 100%** (`python3 scripts/coverage.py`, осталось 0) |
-| Файлов V в `volfram/` (без тестов) | 143 (51 677 строк) |
-| Тестовых файлов | 132 (30 655 строк, 1 587 функций `test_*`) |
+| Файлов V в `volfram/` (без тестов) | 143 (55 184 строки) |
+| Тестовых файлов | 134 (33 771 строка, 1 708 функций `test_*`) |
 | Строк JS в референсе | 30 501 |
 | Осталось файлов JS | 0 |
-| Интегральная оценка | **≈95%** (весь API перенесён; остались отмеченные `TODO(port)` — сеть, npm-клиенты, cluster) |
-| Компиляция пакета | **решена**: 2.9 MB C, пик **866 MB**, **19 с** (было 80 MB C / 15.6 GB / 108 с) |
-| Полный прогон тестов | **✅ зелёный**: `bash scripts/run_tests.sh` → «Все 132 тестовых файлов прошли», exit 0 |
+| Интегральная оценка | **≈95%** — экспертная оценка по составу API; внешние клиенты, часть сетевых экспортёров и автоматический runtime остаются за пределами завершённой базовой волны |
+| Компиляция пакета | **решена**: 2.9 MB C, пик **866 MB**, **19 с** (исторический замер оптимизации autostr; не повторялся в этом срезе) |
+| Полный прогон тестов | **✅ зелёный**: `bash scripts/run_tests.sh` → «Все 134 тестовых файла прошли», exit 0 |
+| Сквозная совместимость | **✅ `make interop` — PASS**: реальный MoleculerJS 0.15.2 ↔ V, TCP + JSON |
+| Последний проверенный коммит | `42cd54a` (`origin/main`), `feat: расширить совместимость и устранить уязвимости` |
 
-### Состояние сборки на момент среза
+### Состояние сборки и проверок на 2026-12-05
 
-Пакет **собирается**: `( ulimit -v 6291456; timeout 900 v -skip-unused -o .tmp/build/idx volfram/index_test.v )`
-→ RC=0, бинарь проходит (rc=0). Ошибок компиляции в живом дереве нет — все 133 файла сведены.
+- `bash scripts/run_tests.sh`: **134/134 файлов**, exit 0; каждый файл компилируется отдельным
+  бинарём через `v -skip-unused` и запускается под лимитами памяти и времени.
+- `make interop`: **PASS**; discovery/INFO, вызовы в обе стороны, параметры, структурированные
+  ошибки и события проверены между настоящим MoleculerJS и V-нодой.
+- `v -check-syntax` пройден для `playground.v`, всех `volfram/*.v` и
+  `scripts/interop/v_node.v`; `git diff --check` чистый.
+- `make check` теперь пропускает несуществующие glob-пути; `make clean` не пытается удалить
+  каталог `volfram/` как бинарник.
+- Ранее зафиксированная сборка `( ulimit -v 6291456; timeout 900 v -skip-unused -o .tmp/build/idx
+  volfram/index_test.v )` проходила успешно. Пик **866 MB / 19 с** ниже относится именно к
+  историческому замеру autostr, а не к новому бенчмарку 2026-12-05.
+- Полный прогон занимает заметное время, потому что V 0.5.2 не даёт инкрементальную сборку
+  одного большого модуля: тестовые файлы собираются по отдельности. Параллельность и общий
+  лимит памяти задаются в `scripts/run_tests.sh`.
 
-Полный прогон `bash scripts/run_tests.sh` **зелёный**: `✅ Все 132 тестовых файлов прошли` (exit 0).
-Скрипт собирает каждый тестовый файл отдельным бинарём (V 0.5.2 не умеет инкремент для одного
-большого модуля) — 4 параллельных задачи под общим бюджетом 10 GiB (`VANADIUM_JOBS=4`,
-`ulimit -v` на процесс, `timeout` на сборку и прогон), полный проход ≈20 минут.
+### Что осталось реализовать
+
+Это остаток **функциональной доводки**, а не отсутствующие файлы `src/`.
+
+1. **Реальные внешние клиенты.** Redis, NATS, MQTT, AMQP/AMQP10 и Kafka содержат логику
+   транспорта и интерфейс внешнего клиента, но стандартный `Noop`-клиент возвращает ошибку об
+   отсутствующем пакете. Для production нужны драйверы и живые integration-тесты. Пример шва —
+   `TransporterRedisClient` в `volfram/transporters_redis.v:60-73`.
+2. **Redis/etcd и распределённый lock.** Redis-кешер и Redis/etcd-discovery работают через
+   внедряемые контракты; нужны настоящие клиенты, reconnect/watch/lease keep-alive и redlock.
+   См. `volfram/cachers_redis.v:37-39` и `volfram/registry_discoverers_etcd3.v:30-32`.
+   Реестры `Cachers`/`Discoverers` пока не предоставляют все эти реализации как готовые фабрики.
+3. **Сетевые экспортёры.** Jaeger, Zipkin, Datadog и New Relic преимущественно формируют payload
+   или буферы; нужны реальные HTTP/UDP-отправители. Отдельно остаются HTTP-сервер Prometheus,
+   UDP StatsD и HTTP-отправка Datadog-логов.
+4. **Автоматический runtime.** Приложение само собирает транспорт, `Transit` и адаптеры брокера.
+   `ServiceBroker.poll()` управляет запросами/потоками Transit, но TCP-транспорт также требует
+   внешнего вызова `transporter.poll()`: встроенного event loop у пакета нет. Рабочий пример
+   ручного цикла — `scripts/interop/v_node.v`.
+5. **Периодические задачи.** Часть reporters/exporters, rate-limiters и middleware требует явных
+   `poll()`, `tick()`, `flush()` либо подключения к планировщику приложения вместо JS-таймеров.
+6. **Runner и расширяемость.** Не реализованы cluster workers, REPL, выполнение `.js`-конфигов,
+   загрузка `npm:`-сервисов и часть динамических реестров. В fastest-validator остаются
+   custom-функции, отдельные форматы и локализация; у Notepack — расширенные ext-типы.
+7. **Полнота доказательства паритета.** По историческому снимку 2026-12-04 среди снятых
+   вызовов `differ = 0` и `no-impl = 0`, но остаются 384 кейса `no-calls` и 220 `skipped`.
+   Это не 604 подтверждённых дефекта: значительная часть относится к Promise, таймерам,
+   функциям, сокетам и ограничениям протокола захвата. Следующие шаги и границы —
+   `docs/test-parity-remaining.md` и `docs/test-parity-limits.md`.
+
+**Приоритет следующего этапа:** внешние драйверы → автоматический runtime → сетевые экспортёры
+и планировщик → runner/расширяемость → расширение протокола паритета и CI.
 
 ### Решённая проблема компиляции: autostr и память
 
@@ -82,10 +127,18 @@
 
 - НИКОГДА не использовать `-no-memory-limit`: при реальном OOM он позволяет съесть всю RAM и
   подвесить машину; с лимитом сборка просто падает с понятной ошибкой.
-- Не запускать несколько сборок параллельно (каждая — до ~900 MB).
+- Не запускать несколько сборок параллельно без учёта суммарного бюджета памяти; параметры
+  `VANADIUM_JOBS` и `VANADIUM_TOTAL_MEM_KB` в `scripts/run_tests.sh` ограничивают полный прогон.
 - Новые структуры с `Dyn`-полями сразу получают `str()` (иначе память снова начнёт расти).
 
 ## Таблица миграции
+
+Таблица фиксирует соответствие каждого исходного файла V-реализации. Проценты и количество
+тестов в примечаниях — **историческая оценка базового переноса на 2026-12-01**, а не свежий
+бенчмарк или оценка production-готовности. После второго этапа добавились регрессионные
+тесты безопасности и ресурсов; актуальные общие числа — в сводке выше. Для внешних клиентов,
+сетевых экспортёров и runtime проценты не означают готовой интеграции: ограничения перечислены
+в примечаниях и разделе «Что осталось реализовать».
 
 | файл исходник в js репозитории | файлы на vlang в которых реализован фукнционал | степень прогресса в процентах | Примечания |
 | --- | --- | --- | --- |
@@ -103,11 +156,11 @@
 | `src/middleware.js` (344) | `volfram/middleware.v`, `volfram/middleware_types.v`, `volfram/middlewares_index.v` | 100% | `MiddlewareHandler` с 21 хуком, interceptors, `wrap_handler`/`wrap_event_handler`/`wrap_method`, `call_handlers`, `add_named`/`add_factory`/`register_middleware`, `MiddlewareRegistry` (19 встроенных имён в порядке JS-объекта), `NullBroker`. Обёртки методов брокера — поле `Middleware.methods`. |
 | `src/middlewares/` (20 файлов, 3151) | `volfram/middlewares_*.v` — 21 файл (7 726 строк) | 95% | Перенесены все 20 файлов + `index.js`: action-hook, cacher, circuit-breaker, context-tracker, debounce, error-handler, fallback, hot-reload, metrics, retry, throttle, timeout, tracing, transmit/compression, transmit/encryption, debugging/action-logger, debugging/transit-logger, validator, bulkhead + реестр. Компилируется. 20 файлов тестов. |
 | `src/registry/` (17 файлов, 3689) | `volfram/registry_*.v` — 17 файлов (5 294 строки) | 95% | node, endpoint, service-item, node-catalog, service-catalog, action-catalog, event-catalog, endpoint-list, service-registry, registry, discoverers/base + local/redis/etcd3, strategies-хуки. Компилируется. 17 файлов тестов. |
-| `src/serializers/` (7 файлов, 750) | `volfram/serializers_*.v` — 7 файлов (2 076 строк) | 100% | base (JSON-кодек `json_encode_any`/`json_decode_any` + `JSONScanner`), json, json-extended (`[[BI]]`/`[[MP]]`/`[[ST]]`/`[[DT]]`/`[[BF]]`/`[[RE]]`/`[[ES]]`), msgpack (собственный кодек — в V нет msgpack5), cbor, notepack, index. RegExp в json-extended не поддержан (TODO(port)). 7 файлов тестов. |
+| `src/serializers/` (7 файлов, 750) | `volfram/serializers_*.v` — 7 файлов (2 076 строк) | 100% | base (JSON-кодек `json_encode_any`/`json_decode_any` + `JSONScanner`), json, json-extended (`[[BI]]`/`[[MP]]`/`[[ST]]`/`[[DT]]`/`[[BF]]`/`[[RE]]`/`[[ES]]`), msgpack (собственный кодек — в V нет msgpack5), cbor, notepack, index. RegExp сохраняется как структура `pattern`/`flags`, а не как исполняемый JS RegExp. Во втором этапе добавлены проверки границ длин/вложенности и корректный MsgPack timestamp96. 7 файлов тестов на момент базового переноса. |
 | `src/strategies/` (7 файлов, 749) | `volfram/strategies_*.v` — 7 файлов (1 137 строк) | 100% | base, random, round-robin, latency, cpu-usage, shard (MD5-ринг + LRU-кеш), index. 7 файлов тестов. |
 | `src/tracing/` (13 файлов, 2587) | `volfram/tracing_*.v` — 11 файлов (2 896 строк) | 90% | span, rate-limiter, exporters/base + console, datadog, datadog-simple, event, jaeger, newrelic, zipkin, exporters/index, tracer (338), tracing/index. Сетевые экспортёры копят батчи (`requests[]`/`messages[]`) вместо HTTP — TODO(port). 11 файлов тестов. |
 | `src/metrics/` (19 файлов, 4008) | `volfram/metrics_*.v` — 17 файлов (5 531 строка) | 90% | constants (149 значений, сверены побайтно), rates, commons (53 общих метрики), types/{base,counter,gauge,histogram,info,index}, reporters/{base,console,csv,datadog,event,prometheus,statsd,index}, registry (442), metrics/index. V8-heap и `networkInterfaces` не перенесены (нет в V) — TODO(port). 17 файлов тестов. |
-| `src/transporters/` (15 файлов, 4487) | `volfram/transporters_*.v` — 14 файлов | 100% | base, tcp/parser, tcp/tcp-writer, tcp/udp-broadcaster, tcp/constants, tcp/tcp-reader, tcp (825), fake, amqp, amqp10, kafka, mqtt, nats, redis, index. Внешние клиенты (nats/mqtt/redis) вынесены за интерфейсы-швы, в тестах — in-memory серверы, реально доставляющие сообщения (wildcard `+`/`#` у MQTT, `*`/`>` и queue-группы у NATS, pub/sub у Redis). TODO(port): TCP_NODELAY (нет в `net` 0.5.2), `udp_reuse_addr`, нет фонового цикла сокета. 14 файлов тестов. |
+| `src/transporters/` (15 файлов, 4487) | `volfram/transporters_*.v` — 14 файлов | 100% | base, tcp/parser, tcp/tcp-writer, tcp/udp-broadcaster, tcp/constants, tcp/tcp-reader, tcp (825), fake, amqp, amqp10, kafka, mqtt, nats, redis, index. Внешние клиенты вынесены за интерфейсы-швы, в тестах — in-memory серверы; стандартные Redis/NATS/MQTT/AMQP/Kafka-клиенты ещё требуют внешних драйверов. TODO(port): TCP_NODELAY (нет в `net` 0.5.2), `udp_reuse_addr`; транспорт управляется внешним `poll()`, а не собственным фоновым event loop. 14 файлов тестов на момент базового переноса. |
 | `src/cachers/` (5 файлов, 1670) | `volfram/cachers_*.v` — 5 файлов (2 655 строк) | 95% | base, memory, memory-lru, redis (клиент — интерфейс `RedisClient`, в тестах in-memory), index. Компилируется. 5 файлов тестов. |
 | `src/loggers/` (11 файлов, 1318) | `volfram/loggers_*.v` — 11 файлов (3 540 строк) | 100% | base, formatted, console, file, bunyan, datadog, debug, log4js, pino, winston, index. Форматы и уровни сверены с оригиналом. TODO(port): вызовы `require()` чужих библиотек, HTTP `fetch` в datadog, `setInterval` → ручной `flush()`. 64 теста по 7 логгерам. |
 | `src/logger-factory.js` (180) | `volfram/logger_factory.v` | 100% | `LoggerFactory` (`init`/`append`/`createDefaultLogger`/`getLogger`/`child`), appenders-адаптеры для всех 10 типов логгеров, кеш логгеров по биндингам, резолвер `Loggers`. TODO(port): `autoReplaceConsoleLog`, `getCallerFromStack`. |
@@ -158,9 +211,10 @@
     `MoleculerError`, поэтому `return moleculer_error(...)` из функции с типом `!Dyn` возвращает
     успех со значением-ошибкой. Для колбэков, которые обязаны уметь падать, брать `!AnyValue`
     (структура) — см. `map_series` в `index_types.v`.
-12. **Память компилятора.** Монолит из 45k строк требует 15.6 GB RSS (V 0.5.2 не кеширует
-    пользовательские модули), `-skip-unused` не помогает. Отсюда правило: сборки только под
-    `ulimit -v 6291456`, без `-no-memory-limit`, и курс на подпакеты `core`/`mid`/`top`.
+12. **Память компилятора (историческая проблема, решена).** Монолит из 45k строк требовал
+    15.6 GB RSS (V 0.5.2 не кеширует пользовательские модули), `-skip-unused` не помогал.
+    Причиной был рекурсивный autostr, а не размер пакета: явные `str()` убрали раздувание C,
+    поэтому разбиение на подпакеты отменено. Лимиты памяти всё равно сохранены как страховка.
 
 ## Как обновлять
 
