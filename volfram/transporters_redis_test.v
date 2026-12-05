@@ -167,6 +167,7 @@ fn redis_test_transporter(server &FakeRedisServer, node string) &TransporterRedi
 	return t
 }
 
+// case: unit/transporters/redis.spec.js#01-check-constructor
 fn test_redis_defaults() {
 	t := new_transporter_redis(none)
 	assert !t.options.cluster
@@ -198,6 +199,8 @@ fn test_redis_connect_without_package() {
 	assert !t.has_sub
 }
 
+// case: unit/transporters/redis.spec.js#06-check-connect
+// case: unit/transporters/redis.spec.js#08-check-onconnected-after-connect
 fn test_redis_connect_creates_sub_and_pub_clients() {
 	server := new_fake_redis_server()
 	mut t := redis_test_transporter(server, 'node-1')
@@ -276,6 +279,7 @@ fn test_redis_send_without_pub_client_rejects() {
 	assert server.published.len == 0
 }
 
+// case: unit/transporters/redis.spec.js#09-check-disconnect
 fn test_redis_disconnect_closes_both_clients() {
 	server := new_fake_redis_server()
 	mut t := redis_test_transporter(server, 'node-1')
@@ -301,6 +305,7 @@ fn test_redis_sub_error_broadcasts_consumer_error() {
 	assert t.broadcasts[0].module == 'transporter'
 }
 
+// case: unit/transporters/redis.spec.js#07-check-connect-should-broadcast-error
 fn test_redis_pub_error_rejects_connect() {
 	mut server := new_fake_redis_server()
 	// Первая попытка — sub-клиент, вторая — pub-клиент.
@@ -367,6 +372,7 @@ fn test_redis_cluster_without_nodes_rejects() {
 	assert failed
 }
 
+// case: unit/transporters/redis.spec.js#04-check-constructor-with-cluster-options
 fn test_redis_cluster_with_nodes_passes_options() {
 	mut t := new_transporter_redis(Dyn(map[string]Dyn{
 		'cluster': Dyn(map[string]Dyn{
@@ -376,4 +382,29 @@ fn test_redis_cluster_with_nodes_passes_options() {
 	assert t.options.cluster
 	assert t.options.cluster_nodes.len == 2
 	assert t.options.cluster_nodes[0] == 'a:6379'
+}
+
+// case: unit/transporters/redis.spec.js#02-check-constructor-with-string-param
+fn test_redis_string_param_stays_raw() {
+	// JS: `this.opts = "redis://localhost"` — строка остаётся строкой,
+	// клиентские опции из неё не строятся (`ioredis` сам разбирает URL).
+	t := new_transporter_redis(Dyn('redis://localhost'))
+	assert t.opts is string
+	assert as_string(t.opts) == 'redis://localhost'
+	assert t.options.client_opts.len == 0
+	assert !t.options.cluster
+}
+
+// case: unit/transporters/redis.spec.js#03-check-constructor-with-options
+fn test_redis_map_options_become_client_opts() {
+	// JS: `this.opts` — тот же объект, что передали (`toBe(opts)`).
+	t := new_transporter_redis(Dyn(map[string]Dyn{
+		'host': Dyn('localhost')
+		'port': Dyn(1234)
+	}))
+	assert !t.options.cluster
+	assert t.options.cluster_nodes.len == 0
+	assert t.options.client_opts.len == 2
+	assert as_string(t.options.client_opts['host']) == 'localhost'
+	assert as_int(t.options.client_opts['port']) == 1234
 }

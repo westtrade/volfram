@@ -100,10 +100,11 @@ fn test_action_catalog_list_basic() {
 
 	res := c.list(ActionCatalogListOptions{})
 	assert res.len == 2
-	assert as_string(res[0]['name']) == '$node.health'
+	assert as_string(res[0]['name']) == 'users.create'
 	assert as_int(res[0]['count']) == 1
 	assert as_bool(res[0]['hasLocal'])
 	assert as_bool(res[0]['available'])
+	assert as_string(res[1]['name']) == '$node.health'
 }
 
 fn test_action_catalog_list_skip_internal() {
@@ -218,4 +219,23 @@ fn test_action_catalog_strategy_unknown_falls_back() {
 	list := c.add(n, svc, act)
 
 	assert list.strategy == EndpointStrategy.round_robin
+}
+
+fn test_action_catalog_order_deduplicates_and_sorts_leftovers() {
+	mut c := ac_catalog()
+	n := ac_node('node-1', true)
+	svc := ac_service(n, 'users')
+	c.add(n, svc, ac_action('users.z'))
+	c.add(n, svc, ac_action('users.a'))
+	c.add(n, svc, ac_action('users.c'))
+
+	items := c.list(ActionCatalogListOptions{})
+	assert items.map(as_string(it['name'] or { Dyn('') })) == ['users.z', 'users.a',
+		'users.c']
+
+	// Порядок может быть восстановлен извне с дубликатами и старыми именами.
+	c.order = ['users.z', 'users.z', 'missing']
+	replayed := c.list(ActionCatalogListOptions{})
+	assert replayed.map(as_string(it['name'] or { Dyn('') })) == ['users.z', 'users.a',
+		'users.c']
 }

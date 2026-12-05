@@ -212,6 +212,23 @@ fn test_gauge_reset_and_reset_all() {
 	}
 }
 
+fn test_gauge_numeric_updates_and_clear_reset_raw_state() {
+	mut g := new_metric_gauge(MetricGaugeOptions{MetricBaseOptions: MetricBaseOptions{name: 'raw'}})
+	g.set_value_any(Dyn('raw'), map[string]Dyn{}, 1000)
+	numeric := g.set_value_any(Dyn(0), map[string]Dyn{}, 2000)
+	assert !numeric.has_raw
+	assert !g.snapshot()[0].has_raw
+	g.set_value_any(Dyn('again'), map[string]Dyn{}, 3000)
+	g.reset_all(4000)
+	assert !g.values[''].has_raw
+	assert !g.snapshot()[0].has_raw
+
+	g.clear()
+	g.set(1.0, map[string]Dyn{}, 5000)
+	assert g.value_order == ['']
+	assert g.value_order_set['']
+}
+
 fn test_gauge_snapshot_contains_key_labels_and_rate() {
 	mut opts := gauge_test_opts()
 	opts.rate = true
@@ -302,12 +319,22 @@ fn test_gauge_set_any_converts_values() {
 	g.set_any(Dyn(2.5), map[string]Dyn{}, 0)
 	assert (g.get(map[string]Dyn{}) or { MetricBaseValue{} }).value == 2.5
 
+	// Строка — НЕ число: эталон кладёт значение как есть
+	// (`references/moleculer/src/metrics/types/gauge.js:84-110`, `item.value = value`),
+	// поэтому в снимке `value` остаётся строкой, а не `3.5`. В порте `value`
+	// числовое поле, нечисловое держится в `raw`.
 	g.set_any(Dyn('3.5'), map[string]Dyn{}, 0)
-	assert (g.get(map[string]Dyn{}) or { MetricBaseValue{} }).value == 3.5
+	raw_item := g.get(map[string]Dyn{}) or { MetricBaseValue{} }
+	assert raw_item.value == 0.0
+	assert raw_item.has_raw
+	assert as_string(raw_item.raw) == '3.5'
 
-	// Нечисловое значение не роняет метрику — превращается в 0.
+	// Нечисловое значение не роняет метрику — `value` остаётся 0.
 	g.set_any(Dyn('nope'), map[string]Dyn{}, 0)
-	assert (g.get(map[string]Dyn{}) or { MetricBaseValue{} }).value == 0.0
+	no_num := g.get(map[string]Dyn{}) or { MetricBaseValue{} }
+	assert no_num.value == 0.0
+	assert no_num.has_raw
+	assert as_string(no_num.raw) == 'nope'
 }
 
 fn test_gauge_unknown_labels_do_not_panic() {

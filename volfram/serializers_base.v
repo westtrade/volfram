@@ -172,7 +172,7 @@ pub fn (s &Serializer) deserialize_custom_fields(typ string, mut obj map[string]
 //
 // undefined → `DATATYPE_UNDEFINED` (поле не трогаем), null → `DATATYPE_NULL`,
 // `[]u8` → `DATATYPE_BUFFER` (как есть), остальное → `DATATYPE_JSON` +
-// JSON-строка.
+// JSON-байты (`Buffer.from(JSON.stringify(v))` в оригинале).
 pub fn (s &Serializer) convert_data_to_transport(mut obj map[string]Dyn, field string, field_type string) {
 	if field !in obj {
 		obj[field_type] = Dyn(datatype_undefined)
@@ -185,7 +185,13 @@ pub fn (s &Serializer) convert_data_to_transport(mut obj map[string]Dyn, field s
 		obj[field_type] = Dyn(datatype_buffer)
 	} else {
 		obj[field_type] = Dyn(datatype_json)
-		obj[field] = Dyn(json_encode_any(v))
+		// В оригинале `Buffer.from(JSON.stringify(v))`: на проводе лежит
+		// БАЙТОВАЯ строка, а не JSON-строка. В V `Buffer` — это `[]u8`
+		// (см. шапку файла), а `json_encode_any` печатает `[]u8` как
+		// `{"type":"Buffer",...}`. Если оставить здесь `string`, JSON- и
+		// MsgPack-сериализаторы отправят узел-строку вместо бинарного поля,
+		// и пакет разойдётся с JS-узлом на проводе.
+		obj[field] = Dyn(json_encode_any(v).bytes())
 	}
 }
 
@@ -209,7 +215,17 @@ pub fn (s &Serializer) convert_data_from_transport(mut obj map[string]Dyn, field
 			}
 		}
 		else {
-			raw := as_string(obj[field] or { Dyn('') })
+			// `JSON.parse(obj[field])`: в JS поле приходит Buffer'ом, и
+			// `JSON.parse` сам приводит его к строке. В V байты разворачиваем
+			// явно, строку (пакет мог прийти от чужого кодировщика) оставляем.
+			mut raw := ''
+			if vv := obj[field] {
+				if vv is []u8 {
+					raw = vv.bytestr()
+				} else {
+					raw = as_string(vv)
+				}
+			}
 			// ВАЖНО: `!` вместо `or { return err }` — в V 0.5.2 перевыброс
 			// ошибки через `or { return err }` теряется в функциях, отдающих
 			// `Dyn`/`!Dyn` (см. `json_decode_any`).
@@ -333,35 +349,93 @@ pub fn json_encode_any(v Dyn) string {
 		keys.sort()
 		mut out := strings.Builder{}
 		out.write_u8(`{`)
-		for i, key in keys {
-			if i > 0 {
+		mut n := 0
+		for key in keys {
+			value := v[key] or { null_value() }
+			// `JSON.stringify` выбрасывает свойства со значением `undefined`
+			// (у `null` печатает `null`). От этого зависит вид пакета:
+			// `getLocalNodeInfo()` кладёт в описание сервиса `version` и
+			// `dependencies` как `undefined`, и в эталонном JSON их нет.
+			if value is Undef {
+				continue
+			}
+			if n > 0 {
 				out.write_u8(`,`)
 			}
+			n++
 			out.write_string(json_quote(key))
 			out.write_u8(`:`)
-			value := v[key] or { null_value() }
 			out.write_string(json_encode_any(value))
 		}
 		out.write_u8(`}`)
 		return out.str()
 	}
 	if v is []Dyn {
-		mut out := strings.Builder{}
-		out.write_u8(`[`)
-		for i, item in v {
-			if i > 0 {
-				out.write_u8(`,`)
-			}
-			out.write_string(json_encode_any(item))
+		return json_encode_list(v)
+	}
+	// Типизированные срезы. Без этих веток `Dyn([]string)` уходил в fallback
+	// ниже и печатался как `"Dyn(['jsmath'])"` — так `groups` в пакете события
+	// приезжал в JS строкой, и обработчик события падал.
+	if v is []string {
+		mut items := []Dyn{}
+		for item in v {
+			items << Dyn(item)
 		}
-		out.write_u8(`]`)
-		return out.str()
+		return json_encode_list(items)
+	}
+	if v is []int {
+		mut items := []Dyn{}
+		for item in v {
+			items << Dyn(item)
+		}
+		return json_encode_list(items)
+	}
+	if v is []i64 {
+		mut items := []Dyn{}
+		for item in v {
+			items << Dyn(item)
+		}
+		return json_encode_list(items)
+	}
+	if v is []f64 {
+		mut items := []Dyn{}
+		for item in v {
+			items << Dyn(item)
+		}
+		return json_encode_list(items)
+	}
+	if v is []bool {
+		mut items := []Dyn{}
+		for item in v {
+			items << Dyn(item)
+		}
+		return json_encode_list(items)
 	}
 	if v is MoleculerError {
 		return json_encode_any(Dyn(error_to_plain_map(v)))
 	}
 	// Неизвестный тип: строковое представление — как fallback.
 	return json_quote('${v}')
+}
+
+// json_encode_list — JSON-массив из элементов `Dyn`.
+fn json_encode_list(items []Dyn) string {
+	mut out := strings.Builder{}
+	out.write_u8(`[`)
+	for i, item in items {
+		if i > 0 {
+			out.write_u8(`,`)
+		}
+		// В массиве `JSON.stringify` печатает `undefined` как `null`
+		// (свойство он выбрасывает, элемент массива — нет).
+		if item is Undef {
+			out.write_string('null')
+			continue
+		}
+		out.write_string(json_encode_any(item))
+	}
+	out.write_u8(`]`)
+	return out.str()
 }
 
 // json_decode_any — JSON.parse для `Dyn`.
@@ -704,11 +778,18 @@ fn (mut sc JSONScanner) parse_number() !Dyn {
 	if is_float {
 		return Dyn(txt.f64())
 	}
-	// В V 0.5.2 `string.int()` не возвращает Option: невалидная строка даёт 0.
+	// В V 0.5.2 `string.int()` не возвращает Option: невалидная строка даёт 0,
+	// а ПЕРЕПОЛНЕНИЕ насыщает до 2147483647 вместо ошибки. JSON-числа больше
+	// 2^31 встречаются в реальных данных (метки времени в мс, хеши, размер
+	// кольца шардинга), поэтому сначала пробуем i64.
 	if txt == '' || txt == '-' || txt == '+' {
 		return error('Invalid number: ${txt}')
 	}
-	return Dyn(txt.int())
+	v64 := txt.i64()
+	if v64 > i64(max_i32) || v64 < i64(min_i32) {
+		return Dyn(v64)
+	}
+	return Dyn(int(v64))
 }
 
 // str — явный метод. Без него V генерирует __v3_autostr для структуры,

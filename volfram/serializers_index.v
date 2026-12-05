@@ -47,6 +47,14 @@ pub fn index_value_name(v Dyn) string {
 	if v is string {
 		return v
 	}
+	// JS `String(undefined)` — так в сообщении об ошибке (`serializers/index.js`,
+	// `String(this.opt)`), а `typeof(v).name` даёт имя V-типа `Undef`.
+	if v is Undef {
+		return 'undefined'
+	}
+	if is_null(v) {
+		return 'null'
+	}
 	if v is int {
 		return v.str()
 	}

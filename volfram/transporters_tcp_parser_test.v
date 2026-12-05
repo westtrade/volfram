@@ -144,6 +144,47 @@ fn test_parser_max_packet_size_exact_boundary_ok() {
 	assert frames[0].msg.len == 10
 }
 
+fn test_parser_many_frames_and_fragmented_tail() {
+	mut p := new_tcp_parser(0)
+	mut chunk := []u8{}
+	for i in 0 .. 200 {
+		chunk << tcp_test_frame(packet_event_id, [u8(i)])
+	}
+	tail := tcp_test_frame(packet_request_id, 'tail'.bytes())
+	chunk << tail[..4]
+	frames := p.write(chunk)!
+	assert frames.len == 200
+	for i in 0 .. 200 {
+		assert frames[i].msg == [u8(i)]
+	}
+	assert p.buf == tail[..4]
+	tail_frames := p.write(tail[4..])!
+	assert tail_frames.len == 1
+	assert tail_frames[0].msg.bytestr() == 'tail'
+	assert p.buf.len == 0
+
+	mut got := []TcpParsedFrame{}
+	fragmented := tcp_test_frame(packet_response_id, 'fragmented'.bytes())
+	for i in 0 .. fragmented.len {
+		got << p.write(fragmented[i..i + 1])!
+	}
+	assert got.len == 1
+	assert got[0].msg.bytestr() == 'fragmented'
+	assert p.buf.len == 0
+}
+
+fn test_parser_rejects_oversized_declared_length_before_body() {
+	mut p := new_tcp_parser(32)
+	frame := tcp_test_frame(packet_request_id, []u8{len: 100})
+	p.write(frame[..tcp_header_size]) or {
+		assert err.msg().contains("larger than the 'maxPacketSize' limit")
+		assert err.msg().contains('(106 > 32)')
+		assert p.buf.len == 0
+		return
+	}
+	assert false
+}
+
 fn test_parser_unknown_packet_type() {
 	mut p := new_tcp_parser(0)
 	p.write(tcp_test_frame(99, 'x'.bytes())) or {

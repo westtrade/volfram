@@ -1,0 +1,691 @@
+{
+ "source": "references/moleculer/test",
+ "generated_by": "scripts/classify_specs.py",
+ "buckets": {
+  "differential": 1522,
+  "v-native": 801,
+  "exempt": 2
+ },
+ "specs": {
+  "integration/async-storage.spec.js": {
+   "cases": 2,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "integration/broker-internal.spec.js": {
+   "cases": 10,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "integration/broker-transit.spec.js": {
+   "cases": 7,
+   "bucket": "v-native",
+   "reason": "два брокера и транспорт между ними"
+  },
+  "integration/broker.spec.js": {
+   "cases": 14,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "integration/circuit-breaker.spec.js": {
+   "cases": 4,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "integration/event-balancer.spec.js": {
+   "cases": 31,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "integration/middlewares.spec.js": {
+   "cases": 22,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "integration/registry.spec.js": {
+   "cases": 10,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "integration/retry.spec.js": {
+   "cases": 3,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "integration/service-deps.spec.js": {
+   "cases": 4,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "integration/service-mixins.spec.js": {
+   "cases": 30,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "integration/service.lifecycle.spec.js": {
+   "cases": 11,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "integration/stream.spec.js": {
+   "cases": 12,
+   "bucket": "v-native",
+   "reason": "потоки Node.js (Readable/PassThrough)"
+  },
+  "integration/tracing.spec.js": {
+   "cases": 2,
+   "bucket": "v-native",
+   "reason": "трейсинг сквозь вызовы, таймеры"
+  },
+  "integration/validator.spec.js": {
+   "cases": 3,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/async-storage.spec.js": {
+   "cases": 14,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/cachers/base.spec.js": {
+   "cases": 28,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/cachers/index.spec.js": {
+   "cases": 15,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/cachers/lock.spec.js": {
+   "cases": 5,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/cachers/memory-lru.spec.js": {
+   "cases": 31,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/cachers/memory.spec.js": {
+   "cases": 34,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/cachers/redis.spec.js": {
+   "cases": 47,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/context.spec.js": {
+   "cases": 47,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/cpu-usage.spec.js": {
+   "cases": 2,
+   "bucket": "exempt",
+   "reason": "читает /proc и process.cpuUsage(): значения зависят от машины, сравнивать нечего"
+  },
+  "unit/errors.spec.js": {
+   "cases": 51,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/health.spec.js": {
+   "cases": 1,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/internals.spec.js": {
+   "cases": 8,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/lock.spec.js": {
+   "cases": 3,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/logger-factory.spec.js": {
+   "cases": 16,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/loggers/base.spec.js": {
+   "cases": 8,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/loggers/bunyan.spec.js": {
+   "cases": 8,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/loggers/console.spec.js": {
+   "cases": 6,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/loggers/datadog.spec.js": {
+   "cases": 16,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/loggers/debug.spec.js": {
+   "cases": 7,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/loggers/file.spec.js": {
+   "cases": 14,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/loggers/formatted.spec.js": {
+   "cases": 19,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/loggers/index.spec.js": {
+   "cases": 21,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/loggers/log4js.spec.js": {
+   "cases": 9,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/loggers/pino.spec.js": {
+   "cases": 8,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/loggers/winston.spec.js": {
+   "cases": 9,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/metrics/rates.spec.js": {
+   "cases": 8,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/metrics/registry.spec.js": {
+   "cases": 51,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/metrics/reporters/base.spec.js": {
+   "cases": 12,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/metrics/reporters/console.spec.js": {
+   "cases": 7,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/metrics/reporters/csv.spec.js": {
+   "cases": 12,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/metrics/reporters/datadog.spec.js": {
+   "cases": 9,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/metrics/reporters/event.spec.js": {
+   "cases": 8,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/metrics/reporters/index.spec.js": {
+   "cases": 16,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/metrics/reporters/prometheus.spec.js": {
+   "cases": 10,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/metrics/reporters/statsd.spec.js": {
+   "cases": 14,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/metrics/types/base.spec.js": {
+   "cases": 12,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/metrics/types/counter.spec.js": {
+   "cases": 9,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/metrics/types/gauge.spec.js": {
+   "cases": 10,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/metrics/types/histogram.spec.js": {
+   "cases": 35,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/metrics/types/index.spec.js": {
+   "cases": 5,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/metrics/types/info.spec.js": {
+   "cases": 7,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/middleware.spec.js": {
+   "cases": 15,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/middlewares/action-hook.spec.js": {
+   "cases": 12,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/middlewares/bulkhead.spec.js": {
+   "cases": 15,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/middlewares/circuit-breaker.spec.js": {
+   "cases": 12,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/middlewares/context-tracker.spec.js": {
+   "cases": 11,
+   "bucket": "v-native",
+   "reason": "отложенное завершение сервиса, таймеры и промисы"
+  },
+  "unit/middlewares/debounce.spec.js": {
+   "cases": 4,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/middlewares/debugging/action-logger.spec.js": {
+   "cases": 14,
+   "bucket": "v-native",
+   "reason": "консольный вывод и внутреннее состояние логгера"
+  },
+  "unit/middlewares/debugging/transit-logger.spec.js": {
+   "cases": 10,
+   "bucket": "v-native",
+   "reason": "консольный вывод и пакеты транспорта"
+  },
+  "unit/middlewares/error-handler.spec.js": {
+   "cases": 7,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/middlewares/fallback.spec.js": {
+   "cases": 7,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/middlewares/metrics.spec.js": {
+   "cases": 25,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/middlewares/retry.spec.js": {
+   "cases": 9,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/middlewares/throttle.spec.js": {
+   "cases": 4,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/middlewares/timeout.spec.js": {
+   "cases": 8,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/middlewares/tracing.spec.js": {
+   "cases": 38,
+   "bucket": "v-native",
+   "reason": "спаны и таймеры трейсера"
+  },
+  "unit/middlewares/transmit/compression.spec.js": {
+   "cases": 11,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/middlewares/transmit/encryption.spec.js": {
+   "cases": 3,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/packets.spec.js": {
+   "cases": 3,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/registry/action-catalog.spec.js": {
+   "cases": 9,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/registry/discoverers/base.spec.js": {
+   "cases": 35,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/registry/discoverers/etcd3.spec.js": {
+   "cases": 26,
+   "bucket": "v-native",
+   "reason": "внешний клиент etcd3, watch-потоки"
+  },
+  "unit/registry/discoverers/index.spec.js": {
+   "cases": 17,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/registry/discoverers/local.spec.js": {
+   "cases": 7,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/registry/discoverers/redis.spec.js": {
+   "cases": 34,
+   "bucket": "v-native",
+   "reason": "внешний клиент redis, интервалы heartbeat"
+  },
+  "unit/registry/endpoint-action.spec.js": {
+   "cases": 2,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/registry/endpoint-event.spec.js": {
+   "cases": 2,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/registry/endpoint-list.spec.js": {
+   "cases": 33,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/registry/endpoint.spec.js": {
+   "cases": 3,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/registry/event-catalog.spec.js": {
+   "cases": 23,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/registry/node-catalog.spec.js": {
+   "cases": 13,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/registry/node.spec.js": {
+   "cases": 8,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/registry/registry.spec.js": {
+   "cases": 41,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/registry/service-catalog.spec.js": {
+   "cases": 11,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/registry/service-item.spec.js": {
+   "cases": 8,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/serializers/base.spec.js": {
+   "cases": 26,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/serializers/cbor.spec.js": {
+   "cases": 10,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/serializers/index.spec.js": {
+   "cases": 7,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/serializers/json-extended.spec.js": {
+   "cases": 12,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/serializers/json.spec.js": {
+   "cases": 2,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/serializers/msgpack.spec.js": {
+   "cases": 6,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/serializers/notepack.spec.js": {
+   "cases": 6,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/service-broker.spec.js": {
+   "cases": 155,
+   "bucket": "v-native",
+   "reason": "моки jest на шесть модулей и Promise-контракт: вызов не сводится к паре (функция, аргументы)"
+  },
+  "unit/service.spec.js": {
+   "cases": 79,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/strategies/base.spec.js": {
+   "cases": 2,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/strategies/cpu-usage.spec.js": {
+   "cases": 4,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/strategies/index.spec.js": {
+   "cases": 8,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/strategies/latency.spec.js": {
+   "cases": 20,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/strategies/random.spec.js": {
+   "cases": 1,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/strategies/round-robin.spec.js": {
+   "cases": 1,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/strategies/shard.spec.js": {
+   "cases": 21,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/tracing/exporters/base.spec.js": {
+   "cases": 11,
+   "bucket": "v-native",
+   "reason": "async-очереди и таймеры экспортёра"
+  },
+  "unit/tracing/exporters/console.spec.js": {
+   "cases": 12,
+   "bucket": "v-native",
+   "reason": "вывод в консоль и таймеры"
+  },
+  "unit/tracing/exporters/datadog.spec.js": {
+   "cases": 22,
+   "bucket": "v-native",
+   "reason": "HTTP-батчи (fetch), таймеры"
+  },
+  "unit/tracing/exporters/event.spec.js": {
+   "cases": 22,
+   "bucket": "v-native",
+   "reason": "события брокера, async"
+  },
+  "unit/tracing/exporters/index.spec.js": {
+   "cases": 14,
+   "bucket": "v-native",
+   "reason": "загрузка экспортёров через require"
+  },
+  "unit/tracing/exporters/jaeger.spec.js": {
+   "cases": 29,
+   "bucket": "v-native",
+   "reason": "внешний jaeger-client, UDP-отправка"
+  },
+  "unit/tracing/exporters/newrelic.spec.js": {
+   "cases": 15,
+   "bucket": "v-native",
+   "reason": "HTTP-батчи"
+  },
+  "unit/tracing/exporters/zipkin.spec.js": {
+   "cases": 15,
+   "bucket": "v-native",
+   "reason": "HTTP-батчи"
+  },
+  "unit/tracing/rate-limiter.spec.js": {
+   "cases": 7,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/tracing/span.spec.js": {
+   "cases": 16,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/tracing/tracer.spec.js": {
+   "cases": 24,
+   "bucket": "v-native",
+   "reason": "асинхронные экспортёры, батчи, таймеры"
+  },
+  "unit/transit.spec.js": {
+   "cases": 113,
+   "bucket": "v-native",
+   "reason": "потоки, сокеты, таймеры, pendingRequests: результат зависит от событий транспорта"
+  },
+  "unit/transporters/amqp.spec.js": {
+   "cases": 23,
+   "bucket": "v-native",
+   "reason": "внешний драйвер amqplib, async-очереди"
+  },
+  "unit/transporters/amqp10.spec.js": {
+   "cases": 21,
+   "bucket": "v-native",
+   "reason": "внешний драйвер rhea, async-очереди"
+  },
+  "unit/transporters/base.spec.js": {
+   "cases": 37,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/transporters/fake.spec.js": {
+   "cases": 5,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/transporters/index.spec.js": {
+   "cases": 26,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/transporters/kafka.spec.js": {
+   "cases": 22,
+   "bucket": "v-native",
+   "reason": "внешний драйвер @platformatic/kafka"
+  },
+  "unit/transporters/mqtt.spec.js": {
+   "cases": 17,
+   "bucket": "v-native",
+   "reason": "внешний драйвер mqtt"
+  },
+  "unit/transporters/nats.spec.js": {
+   "cases": 19,
+   "bucket": "v-native",
+   "reason": "внешний драйвер nats"
+  },
+  "unit/transporters/redis.spec.js": {
+   "cases": 12,
+   "bucket": "v-native",
+   "reason": "внешний драйвер ioredis"
+  },
+  "unit/transporters/tcp.spec.js": {
+   "cases": 54,
+   "bucket": "v-native",
+   "reason": "реальные TCP-сокеты и таймеры gossip"
+  },
+  "unit/transporters/tcp/parser.spec.js": {
+   "cases": 8,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/transporters/tcp/tcp-reader.spec.js": {
+   "cases": 10,
+   "bucket": "v-native",
+   "reason": "сокеты и разбор кадров из сети"
+  },
+  "unit/transporters/tcp/tcp-writer.spec.js": {
+   "cases": 18,
+   "bucket": "v-native",
+   "reason": "сокеты, переподключение, таймеры"
+  },
+  "unit/transporters/tcp/udp-broadcaster.spec.js": {
+   "cases": 19,
+   "bucket": "v-native",
+   "reason": "UDP-сокеты и широковещание"
+  },
+  "unit/utils.spec.js": {
+   "cases": 41,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/validators/base.spec.js": {
+   "cases": 19,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/validators/fastest.spec.js": {
+   "cases": 9,
+   "bucket": "differential",
+   "reason": ""
+  },
+  "unit/validators/index.spec.js": {
+   "cases": 8,
+   "bucket": "differential",
+   "reason": ""
+  }
+ }
+}

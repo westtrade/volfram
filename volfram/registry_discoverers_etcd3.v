@@ -111,7 +111,8 @@ pub mut:
 
 // new_etcd3_discoverer — `new Etcd3Discoverer(opts)`.
 pub fn new_etcd3_discoverer(opts Etcd3DiscovererOpts) &Etcd3Discoverer {
-	full_check := if opts.full_check > 0 { opts.full_check } else { 10 }
+	// `_.defaultsDeep` сохраняет явный 0: fullCheck: 0 отключает полный обход.
+	full_check := opts.full_check
 	start_idx := if full_check > 1 { rand.intn(full_check - 1) or { 0 } } else { 0 }
 	mut d := &Etcd3Discoverer{
 		DiscovererBase: new_discoverer_base(opts.discoverer)
@@ -213,10 +214,22 @@ fn (mut d Etcd3Discoverer) send_heartbeat_inner() ! {
 	key := '${d.beat_key}/${seq}'
 
 	if d.lease_beat != none && seq != d.last_beat_seq {
+		// Удаляем предыдущий heartbeat-ключ до перевыпуска lease; иначе
+		// старый seq остаётся в каталоге и узел выглядит одновременно в двух
+		// поколениях (то же правило использует Redis-обнаружитель).
+		cl.del('${d.beat_key}/${d.last_beat_seq}')!
 		etcd_revoke_lease(d.lease_beat)
-		d.lease_beat = none
-	}
-	if d.lease_beat == none {
+		// Не присваиваем optional-interface `none` между revoke и созданием:
+		// V 0.5.2 может сгенерировать interface с нулевым type index.
+		timeout := if d.DiscovererBase.opts.heartbeat_timeout > 0 {
+			i64(d.DiscovererBase.opts.heartbeat_timeout)
+		} else {
+			i64(600)
+		}
+		mut lease := cl.lease(timeout)!
+		lease.grant()!
+		d.lease_beat = EtcdLease(lease)
+	} else if d.lease_beat == none {
 		timeout := if d.DiscovererBase.opts.heartbeat_timeout > 0 {
 			i64(d.DiscovererBase.opts.heartbeat_timeout)
 		} else {
@@ -381,9 +394,12 @@ fn (mut d Etcd3Discoverer) send_local_node_info_inner(node_id string) ! {
 	seq := d.local_node.seq
 	if d.lease_info != none && seq != d.last_info_seq {
 		etcd_revoke_lease(d.lease_info)
-		d.lease_info = none
-	}
-	if d.lease_info == none {
+		// Сразу заменяем старую аренду: промежуточный `none` у optional
+		// interface в V 0.5.2 теряет type index при следующем обращении.
+		mut lease := cl.lease(60)!
+		lease.grant()!
+		d.lease_info = EtcdLease(lease)
+	} else if d.lease_info == none {
 		mut lease := cl.lease(60)!
 		lease.grant()!
 		d.lease_info = EtcdLease(lease)

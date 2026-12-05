@@ -62,7 +62,11 @@ pub fn (mut s CpuUsageStrategy) set_endpoint_cpu(endpoint_id string, cpu int) {
 }
 
 // cpu_for — загрузка эндпоинта: `endpoint_cpu`, затем `node.cpu`.
-// `none`, если данных нет (узел не задан или cpu == 0).
+//
+// `cpu > 0` — не небрежность: в JS условие `if (cpu != null)` отсекает
+// `null`/`undefined`, а `Node.cpu` в порте — `int`, где 0 означает «не
+// измеряли» (см. шапку файла). Вернуть 0 как настоящую загрузку нельзя:
+// тогда узел без данных о CPU считался бы «холодным» и выбирался первым.
 fn (s &CpuUsageStrategy) cpu_for(ep Endpoint) ?int {
 	if ep.id in s.endpoint_cpu {
 		return s.endpoint_cpu[ep.id]
@@ -72,7 +76,6 @@ fn (s &CpuUsageStrategy) cpu_for(ep Endpoint) ?int {
 	}
 	return none
 }
-
 // select_endpoint — эндпоинт с наименьшей загрузкой CPU.
 // Логика как в JS: до `sampleCount` проб, «холодный» эндпоинт (< lowCpuUsage)
 // возвращается сразу, иначе — минимальный, иначе случайный.

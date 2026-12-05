@@ -86,6 +86,82 @@ mut:
 	kind() string
 }
 
+// appender_logger_snapshot — собственные поля логгера, который лежит за
+// appender-адаптером.
+//
+// В JS appender — это сам объект логгера (`BaseLogger` и наследники), поэтому
+// `LoggerFactory#init` в снимке состояния отдаёт его поля. В порте appender —
+// адаптер над логгером, и без этой функции поля логгера наружу не достать.
+//
+// У `BaseLogger` собственных перечислимых полей два — `opts` и `Promise`
+// (`references/moleculer/src/loggers/base.js:41-45`); `Promise` — функция и
+// проводом не едет. У `FormattedLogger` к ним добавляются `maxPrefixLength` и
+// `levelColorStr` (`references/moleculer/src/loggers/formatted.js:56-66`).
+pub fn appender_logger_snapshot(a LoggerAppender) map[string]Dyn {
+	if a is FormattedLoggerAppender {
+		return formatted_appender_snapshot(a.l)
+	}
+	if a is ConsoleLoggerAppender {
+		return formatted_appender_snapshot(a.l.FormattedLogger)
+	}
+	if a is FileLoggerAppender {
+		return formatted_appender_snapshot(a.l.FormattedLogger)
+	}
+	if a is BaseLoggerAppender {
+		return base_appender_snapshot(a.l)
+	}
+	if a is BunyanLoggerAppender {
+		return base_appender_snapshot(a.l.BaseLogger)
+	}
+	if a is DebugLoggerAppender {
+		return base_appender_snapshot(a.l.BaseLogger)
+	}
+	if a is Log4jsLoggerAppender {
+		return base_appender_snapshot(a.l.BaseLogger)
+	}
+	if a is PinoLoggerAppender {
+		return base_appender_snapshot(a.l.BaseLogger)
+	}
+	if a is DatadogLoggerAppender {
+		return base_appender_snapshot(a.l.BaseLogger)
+	}
+	if a is WinstonLoggerAppender {
+		return base_appender_snapshot(a.l.BaseLogger)
+	}
+	return map[string]Dyn{}
+}
+
+// formatted_appender_snapshot — поля `FormattedLogger` в порядке JS-объекта.
+fn formatted_appender_snapshot(l FormattedLogger) map[string]Dyn {
+	mut level_colors := map[string]Dyn{}
+	for level in logger_levels {
+		level_colors[level] = Dyn(l.level_color_str[level] or { '' })
+	}
+	mut opts := map[string]Dyn{}
+	opts['autoPadding'] = Dyn(l.opts.auto_padding)
+	opts['colors'] = Dyn(l.opts.colors)
+	opts['createLogger'] = null_value()
+	opts['formatter'] = Dyn(l.opts.formatter)
+	opts['level'] = l.opts.level
+	opts['moduleColors'] = l.opts.module_colors or { Dyn(false) }
+	opts['objectPrinter'] = null_value()
+	mut out := map[string]Dyn{}
+	out['levelColorStr'] = level_colors
+	out['maxPrefixLength'] = Dyn(l.max_prefix_length)
+	out['opts'] = opts
+	return out
+}
+
+// base_appender_snapshot — поля `BaseLogger` в порядке JS-объекта.
+fn base_appender_snapshot(l BaseLogger) map[string]Dyn {
+	mut opts := map[string]Dyn{}
+	opts['createLogger'] = null_value()
+	opts['level'] = l.opts.level
+	mut out := map[string]Dyn{}
+	out['opts'] = opts
+	return out
+}
+
 // ── адаптеры appenders ──────────────────────────────────────────────────────
 //
 // Каждый адаптер хранит логгер по значению и проксирует методы в него.
@@ -842,9 +918,11 @@ pub fn (mut f LoggerFactory) append_appender(appender LoggerAppender) {
 // get_bindings_key — ключ кеша по биндингам (порт `getBindingsKey`):
 // `"nodeID|ns|mod"`, отсутствующее поле — пустая часть, нет биндингов — `""`.
 pub fn (f &LoggerFactory) get_bindings_key(bindings map[string]Dyn) string {
-	if bindings.len == 0 {
-		return ''
-	}
+	// В JS проверка `if (!bindings) return ""` срабатывает только на
+	// `undefined`/`null`: пустой объект даёт `"||"` (три `undefined`,
+	// склеенные разделителем). Карта V не может быть «не задана», поэтому
+	// пустая карта здесь — это `{}` из JS, а не отсутствие биндингов.
+	_ = f
 	mut keys := []string{cap: 3}
 	keys << 'nodeID'
 	keys << 'ns'

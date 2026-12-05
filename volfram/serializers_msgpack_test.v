@@ -2,6 +2,8 @@ module volfram
 
 // Тесты порта `src/serializers/msgpack.js` (volfram/serializers_msgpack.v).
 
+import time
+
 fn test_msgpack_serializer_roundtrip() {
 	s := new_msgpack_serializer()
 	mut m := map[string]Dyn{}
@@ -109,4 +111,103 @@ fn test_msgpack_serializer_rejects_non_object() {
 		return
 	}
 	assert false, 'ожидалась ошибка: массив вместо объекта'
+}
+
+fn test_msgpack_date_is_timestamp_ext() {
+	// msgpack5 и notepack.io кодируют `Date` как ext-тип -1 (timestamp):
+	// 32-битный вариант для целых секунд и 64-битный, если есть миллисекунды.
+	s := new_msgpack_serializer()
+	mut whole := map[string]Dyn{}
+	whole['at'] = Dyn(time.unix(1667775587))
+	buf := s.serialize(whole, 'REQ')!
+	// 0x81 0xa2 'at' 0xd6 0xff <4 байта секунд>
+	assert buf.hex() == '81a26174d6ff63683c63'
+	back := s.deserialize(buf, 'REQ')!
+	assert back['at'] is time.Time
+	assert (back['at'] as time.Time).unix_milli() == 1667775587000
+
+	mut with_ms := map[string]Dyn{}
+	with_ms['at'] = Dyn(time.unix_milli(1667775587001))
+	buf2 := s.serialize(with_ms, 'REQ')!
+	// 0x81 0xa2 'at' 0xd7 0xff <8 байт: 30 бит нс + 34 бита секунд>
+	assert buf2.hex() == '81a26174d7ff003d090063683c63'
+	back2 := s.deserialize(buf2, 'REQ')!
+	assert (back2['at'] as time.Time).unix_milli() == 1667775587001
+}
+
+// Строка длиной 16..31 должна кодироваться fixstr (0xa0|n), а не str8 (0xd9):
+// msgpack5 и notepack пишут fixstr до 31 байта включительно, и на проводе
+// байты обязаны совпадать с эталоном.
+fn test_msgpack_fixstr_boundary() {
+	s := new_msgpack_serializer()
+	for n in [15, 16, 29, 31, 32] {
+		mut m := map[string]Dyn{}
+		m['s'] = Dyn('x'.repeat(n))
+		buf := s.serialize(m, '') or {
+			assert false, 'serialize failed: ${err}'
+			return
+		}
+		// 0x81 — fixmap с одной парой, 0xa1 + 's' — fixstr ключа, дальше значение.
+		assert buf[0] == 0x81
+		assert buf[1] == 0xa1
+		assert buf[2] == `s`
+		if n <= 31 {
+			assert buf[3] == u8(0xa0 | n), 'n=${n}: ${buf[3]:02x}'
+		} else {
+			assert buf[3] == 0xd9, 'n=${n}: ${buf[3]:02x}'
+		}
+	}
+}
+
+fn assert_msgpack_invalid_packet(data []u8) {
+	msgpack_decode(data) or {
+		assert err is MoleculerError
+		assert (err as MoleculerError).typ == 'INVALID_PACKET_DATA'
+		return
+	}
+	assert false, 'ожидалась ошибка INVALID_PACKET_DATA: ${data.hex()}'
+}
+
+fn test_msgpack_rejects_overflowing_lengths() {
+	// bin32/str32/array32/map32 с u32::MAX не должны доходить до int или cap.
+	for code in [u8(0xc6), 0xdb, 0xdd, 0xdf] {
+		assert_msgpack_invalid_packet([code, 0xff, 0xff, 0xff, 0xff])
+	}
+}
+
+fn test_msgpack_rejects_truncated_array() {
+	assert_msgpack_invalid_packet([u8(0x92), 0x01])
+}
+
+fn test_msgpack_timestamp96_roundtrip() {
+	// Отрицательные секунды и секунды >= 2^34 не помещаются в timestamp64.
+	for t in [time.unix_nanosecond(-1, 123456789), time.unix_nanosecond(i64(1) << 34,
+		999999999)] {
+		buf := msgpack_encode(Dyn(t))!
+		assert buf.len == 15
+		assert buf[0] == 0xc7
+		assert buf[1] == 12
+		assert buf[2] == 0xff
+		back := msgpack_decode(buf)!
+		assert back is time.Time
+		got := back as time.Time
+		assert got.unix == t.unix
+		assert got.nanosecond == t.nanosecond
+	}
+}
+
+fn test_msgpack_timestamp96_input_and_validation() {
+	// ext8/12/-1: nsec=1, signed i64 seconds=-2.
+	back := msgpack_decode([u8(0xc7), 0x0c, 0xff, 0x00, 0x00, 0x00, 0x01, 0xff, 0xff,
+		0xff, 0xff, 0xff, 0xff, 0xff, 0xfe])!
+	assert back is time.Time
+	assert (back as time.Time).unix == -2
+	assert (back as time.Time).nanosecond == 1
+
+	// timestamp64 и timestamp96 ограничивают nsec диапазоном 0..999999999.
+	assert_msgpack_invalid_packet([u8(0xd7), 0xff, 0xee, 0x6b, 0x28, 0x00, 0x00, 0x00,
+		0x00, 0x00])
+	assert_msgpack_invalid_packet([u8(0xc7), 0x0c, 0xff, 0x3b, 0x9a, 0xca, 0x00, 0x00,
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00])
+	assert_msgpack_invalid_packet([u8(0xc7), 0x03, 0xff, 0x00, 0x00, 0x00])
 }

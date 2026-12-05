@@ -97,6 +97,25 @@ pub fn (s &AsyncStorage) get_session_data() ?map[string]Dyn {
 	return item.data
 }
 
+// restore_entry — положить запись в хранилище напрямую.
+//
+// Нужен там, где состояние приходит снаружи (проигрыватель восстанавливает
+// `store` из снимка JS): `hook_init` наследует запись только при включённом
+// хуке и требует родителя, а список сессий уже готов.
+pub fn (mut s AsyncStorage) restore_entry(id int, data map[string]Dyn, owner int) {
+	s.store[id] = AsyncStorageItem{
+		data:  data
+		owner: owner
+	}
+}
+
+// store_ids — id сессий в хранилище (по возрастанию).
+pub fn (s &AsyncStorage) store_ids() []int {
+	mut ids := s.store.keys()
+	ids.sort()
+	return ids
+}
+
 // hook_init — обработчик создания асинхронного ресурса: наследует сессию
 // родителя. Тип TIMERWRAP пропускается, как в оригинале. Как и в JS, при
 // выключенном хуке (`disable()`/`stop()`) обработчик ничего не делает.

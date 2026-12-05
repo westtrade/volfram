@@ -20,6 +20,7 @@ fn ct_failing_handler() ActionHandler {
 	}
 }
 
+// case: unit/middlewares/context-tracker.spec.js#01-should-register-hooks
 fn test_context_tracker_registers_hooks() {
 	mut storage := new_async_storage(Dyn(0))
 	mw := context_tracker_middleware(storage)
@@ -36,6 +37,7 @@ fn test_tracker_options_defaults() {
 	assert opts.shutdown_timeout_ms == 5000
 }
 
+// case: unit/middlewares/context-tracker.spec.js#02-should-not-wrap-handler-if-tracking-is-disabled
 fn test_disabled_tracker_does_not_wrap() {
 	mut storage := new_async_storage(Dyn(0))
 	mw := context_tracker_middleware_with_options(storage, ContextTrackerOptions{
@@ -50,6 +52,7 @@ fn test_disabled_tracker_does_not_wrap() {
 	assert active_contexts(storage) == 0
 }
 
+// case: unit/middlewares/context-tracker.spec.js#03-should-wrap-handler-if-tracking-is-enabled
 fn test_context_visible_inside_handler_and_cleared_after() {
 	mut storage := new_async_storage(Dyn(0))
 	mw := context_tracker_middleware(storage)

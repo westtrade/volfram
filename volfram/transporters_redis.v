@@ -267,6 +267,10 @@ fn (mut d RedisDriver) send(topic string, data []u8, meta Dyn) ! {
 	d.t.client_pub.publish(topic, data)!
 }
 
+fn (mut d RedisDriver) publish(packet Packet) ! {
+	d.t.publish(packet)!
+}
+
 // redis_connect_error — сбой pub-клиента до установки соединения
 // (JS: `if (!this.connected) reject(e)`).
 pub fn redis_connect_error(message string) MoleculerError {

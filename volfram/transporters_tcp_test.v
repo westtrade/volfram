@@ -643,3 +643,15 @@ fn test_tcp_transporter_gossip_period_ms() ! {
 	mut t0 := tcp_test_new('node-2', map[string]Dyn{'gossipPeriod': Dyn(0)})
 	assert t0.gossip_period_ms() == 1000
 }
+
+// case: unit/transporters/tcp.spec.js#07-should-return-nodes-localnode
+fn test_tcp_transporter_local_node_is_stable() {
+	mut t := tcp_test_new('node-local', map[string]Dyn{})
+	n := t.ensure_local_node()
+	assert n.id == 'node-local'
+	assert n.local
+	assert n != unsafe { nil }
+	assert n.port == t.options.port
+	// JS: `getLocalNodeInfo()` возвращает тот же объект.
+	assert voidptr(t.local_node()) == voidptr(n)
+}

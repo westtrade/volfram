@@ -245,6 +245,7 @@ fn nats_test_transporter(server &FakeNatsServer, node string) &TransporterNATS {
 	return t
 }
 
+// case: unit/transporters/nats.spec.js#01-check-constructor
 fn test_nats_defaults() {
 	t := new_transporter_nats(none)
 	assert t.options.url == ''
@@ -261,6 +262,7 @@ fn test_nats_defaults() {
 	assert t.broadcasts.len == 0
 }
 
+// case: unit/transporters/nats.spec.js#02-check-constructor-with-string-param
 fn test_nats_string_option_becomes_url() {
 	t := new_transporter_nats(Dyn('nats://demo.nats.io:4222'))
 	assert t.options.url == 'nats://demo.nats.io:4222'
@@ -284,6 +286,7 @@ fn test_nats_url_parsed_into_servers_and_credentials() {
 	assert as_string(t.options.client_opts['pass']) == 'secret'
 }
 
+// case: unit/transporters/nats.spec.js#05-check-constructor-with-disabled-preservebuffers-maxreconnect
 fn test_nats_preserve_buffers_and_reconnect_defaults() {
 	// JS: `if (this.opts.preserveBuffers !== false) ... = true;`
 	t := new_transporter_nats(Dyn(map[string]Dyn{
@@ -465,4 +468,30 @@ fn test_nats_unsubscribe_from_balanced_commands() {
 	t.unsubscribe_from_balanced_commands()!
 	assert t.subscriptions.len == 0
 	assert server.subs.len == 0
+}
+
+// case: unit/transporters/nats.spec.js#04-check-constructor-with-options
+fn test_nats_map_options_keep_host_and_port() {
+	// JS: `opts` дополняется умолчаниями (`defaultsDeep`) и остаётся
+	// объектом — host/port уходят в `nats.connect` как есть.
+	t := new_transporter_nats(Dyn(map[string]Dyn{
+		'host': Dyn('localhost')
+		'port': Dyn(1234)
+	}))
+	assert t.options.url == ''
+	assert t.options.servers.len == 0
+	assert as_string(t.options.client_opts['host']) == 'localhost'
+	assert as_int(t.options.client_opts['port']) == 1234
+	assert t.options.preserve_buffers
+	assert t.options.max_reconnect_attempts == -1
+}
+
+// case: unit/transporters/nats.spec.js#03-check-constructor-with-string-param-of-multiple-servers
+fn test_nats_string_option_multiple_servers() {
+	// JS: строка-параметр с несколькими серверами через запятую.
+	t := new_transporter_nats(Dyn('nats://server1:4222,nats://server2:4222,nats://server3:4222'))
+	assert t.options.servers.len == 3
+	assert t.options.servers[0] == 'server1:4222'
+	assert t.options.servers[1] == 'server2:4222'
+	assert t.options.servers[2] == 'server3:4222'
 }

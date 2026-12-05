@@ -45,9 +45,11 @@ pub mut:
 	local_event   EventWrapper
 	remote_event  EventWrapper
 	// Жизненный цикл брокера.
-	created LifecycleHook
-	started LifecycleHook
-	stopped LifecycleHook
+	created  LifecycleHook
+	starting LifecycleHook
+	started  LifecycleHook
+	stopping LifecycleHook
+	stopped  LifecycleHook
 	// Жизненный цикл сервисов.
 	service_created   ServiceHook
 	service_starting  ServiceHook
@@ -75,7 +77,8 @@ pub mut:
 pub fn (mw &Middleware) has_hooks() bool {
 	return mw.local_action != unsafe { nil } || mw.remote_action != unsafe { nil }
 		|| mw.local_event != unsafe { nil } || mw.remote_event != unsafe { nil }
-		|| mw.created != unsafe { nil } || mw.started != unsafe { nil }
+		|| mw.created != unsafe { nil } || mw.starting != unsafe { nil }
+		|| mw.started != unsafe { nil } || mw.stopping != unsafe { nil }
 		|| mw.stopped != unsafe { nil } || mw.service_created != unsafe { nil }
 		|| mw.service_starting != unsafe { nil } || mw.service_started != unsafe { nil }
 		|| mw.service_stopped != unsafe { nil } || mw.service_destroyed != unsafe { nil }

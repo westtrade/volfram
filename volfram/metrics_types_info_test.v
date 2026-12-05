@@ -188,25 +188,27 @@ fn test_info_snapshot_contains_key_labels_and_timestamp() {
 
 	snap := i.snapshot()
 	assert snap.len == 2
-	// Ключи отсортированы: '"' (0x22) раньше '|' (0x7c).
-	assert snap[0].key == '"find"|"n1"'
-	assert as_string(snap[0].value) == 'Jane'
-	assert snap[0].timestamp == 2000
-	assert snap[0].labels['action'] == Dyn('find')
-	assert snap[0].labels['node'] == Dyn('n1')
-	assert snap[1].key == '|'
-	assert as_string(snap[1].value) == 'John'
-	assert snap[1].timestamp == 1000
+	// Порядок — порядок ВСТАВКИ, как обход `Map` в JS
+	// (`references/moleculer/src/metrics/types/base.js`, `generateSnapshot`
+	// идёт по `this.values`); первый `set` был без меток, значит `'|'`.
+	assert snap[0].key == '|'
+	assert as_string(snap[0].value) == 'John'
+	assert snap[0].timestamp == 1000
+	assert snap[1].key == '"find"|"n1"'
+	assert as_string(snap[1].value) == 'Jane'
+	assert snap[1].timestamp == 2000
+	assert snap[1].labels['action'] == Dyn('find')
+	assert snap[1].labels['node'] == Dyn('n1')
 
 	// Снимок кешируется до следующего изменения.
 	assert !i.dirty
 	cached := i.snapshot()
 	assert cached.len == 2
-	assert as_string(cached[1].value) == 'John'
+	assert as_string(cached[0].value) == 'John'
 
 	i.set(Dyn('Jim'), map[string]Dyn{}, 0)
 	fresh := i.snapshot()
-	assert as_string(fresh[1].value) == 'Jim'
+	assert as_string(fresh[0].value) == 'Jim'
 }
 
 fn test_info_snapshot_after_reset_is_null() {

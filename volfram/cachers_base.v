@@ -185,6 +185,13 @@ pub mut:
 	ttl ?f64
 	// keys — список путей параметров, из которых строится ключ.
 	keys []string
+	// keys_set — в конфиге был сам ключ `keys`, даже если список пуст.
+	//
+	// В JS `defaultKeygen` проверяет `if (opts?.keys)`, а пустой массив в JS
+	// истинен: при `keys: []` ключ — только имя действия, а НЕ ключ по
+	// параметрам. Пустой `[]string` в V не отличает «поля нет» от «поле есть,
+	// но пустое», поэтому признак хранится отдельно.
+	keys_set bool
 	keygen ?CacheKeygen
 	lock CacheLockOptions
 }
@@ -508,6 +515,26 @@ fn cacher_generate_key_from_object(obj ?Dyn) string {
 	return cacher_generate_key_from_value(o)
 }
 
+// cacher_key_from_object — публичная обёртка над `_generateKeyFromObject`.
+//
+// В JS это метод класса (`Cacher.prototype._generateKeyFromObject`), а не
+// внутренняя деталь: его вызывают наследники и тесты, поэтому порт не должен
+// прятать его. Оставлен отдельной функцией, потому что `cacher_generate_key_from_object`
+// принимает `?Dyn` и уже используется внутри `default_keygen`.
+//
+// Возвращает `Dyn`, а не `string`, потому что JS-функция возвращает РАЗНЫЕ типы:
+// для `Date` — число (`obj.valueOf()`), для остального — строку. Внутри
+// `defaultKeygen` это не видно (результат сразу склеивается в строку), но при
+// прямом вызове тип результата наблюдаем, и разница видна в дифференциальном
+// тесте: `_generateKeyFromObject(new Date(1614529868608))` даёт число 1614529868608.
+pub fn cacher_key_from_object(obj ?Dyn) Dyn {
+	o := obj or { return Dyn('undefined') }
+	if o is time.Time {
+		return Dyn(o.unix_milli())
+	}
+	return Dyn(cacher_generate_key_from_value(o))
+}
+
 // cacher_generate_key_from_value — ядро `_generateKeyFromObject` для готового
 // `Dyn`. Вынесено отдельно: передача `map`/`[]Dyn` в `Dyn`-параметр даёт
 // битый C-код (интерфейс не упаковывается), поэтому для них — отдельные
@@ -539,6 +566,12 @@ fn cacher_generate_key_from_value(o Dyn) string {
 	}
 	if o is f64 {
 		return '${o}'
+	}
+	if o is NullValue {
+		// JS: `obj === null` → "null"; `undefined` → "undefined". Маркер
+		// `NullValue` до этой ветки доходил до `cacher_dyn_to_string` и давал
+		// "undefined" — ключ расходился с эталоном.
+		return 'null'
 	}
 	return cacher_dyn_to_string(o)
 }
@@ -636,6 +669,15 @@ fn cacher_get_param_meta_value(key string, params ?Dyn, meta map[string]Dyn, hea
 	return none
 }
 
+// cacher_param_meta_value — публичная обёртка над `_getParamMetaValue`.
+//
+// В JS это метод класса (им пользуются наследники и спеки кешеров), поэтому
+// порт отдаёт его наружу; `?Dyn` оставлен, чтобы различать «нет значения» и
+// значение `null`.
+pub fn cacher_param_meta_value(key string, params ?Dyn, meta map[string]Dyn, headers map[string]Dyn) ?Dyn {
+	return cacher_get_param_meta_value(key, params, meta, headers)
+}
+
 // default_keygen — `defaultKeygen(action, opts, ctx)`.
 //
 // В JS при отсутствии `action` возвращается `undefined`; здесь — пустая строка.
@@ -658,28 +700,33 @@ pub fn (c &CacherBase) default_keygen(action Dyn, opts CacheOptions, ctx ?&Conte
 		return name
 	}
 	key_prefix := name + ':'
-	if opts.keys.len == 1 {
-		// Быстрый путь JS для одного ключа (`['id']`).
-		val := cacher_get_param_meta_value(opts.keys[0], params, meta, headers)
-		return key_prefix + c.hashed_key(cacher_generate_key_from_object(val))
-	}
-	if opts.keys.len > 0 {
-		mut parts := []string{}
-		for i, key in opts.keys {
-			val := cacher_get_param_meta_value(key, params, meta, headers)
-			val_key := cacher_generate_key_from_object(val)
-			mut part := val_key
-			if v := val {
-				if v is map[string]Dyn || v is []Dyn {
-					part = c.hashed_key(val_key)
-				}
-			}
-			if i > 0 {
-				parts << '|'
-			}
-			parts << part
+	if opts.keys.len > 0 || opts.keys_set {
+		if opts.keys.len == 1 {
+			// Быстрый путь JS для одного ключа (`['id']`).
+			val := cacher_get_param_meta_value(opts.keys[0], params, meta, headers)
+			return key_prefix + c.hashed_key(cacher_generate_key_from_object(val))
 		}
-		return key_prefix + c.hashed_key(cacher_join(parts, ''))
+		if opts.keys.len > 0 {
+			mut parts := []string{}
+			for i, key in opts.keys {
+				val := cacher_get_param_meta_value(key, params, meta, headers)
+				val_key := cacher_generate_key_from_object(val)
+				mut part := val_key
+				if v := val {
+					if v is map[string]Dyn || v is []Dyn {
+						part = c.hashed_key(val_key)
+					}
+				}
+				if i > 0 {
+					parts << '|'
+				}
+				parts << part
+			}
+			return key_prefix + c.hashed_key(cacher_join(parts, ''))
+		}
+		// `keys: []` в JS истинно, но ни одну ветку не проходит: ключ — только
+		// имя действия. Ветка ниже (ключ по `params`) в JS живёт в `else`.
+		return name
 	}
 	return key_prefix + c.hashed_key(cacher_generate_key_from_object(params))
 }
@@ -787,6 +834,9 @@ pub fn cache_options_from_dyn(d Dyn) CacheOptions {
 		}
 		if 'keys' in d {
 			o.keys = as_string_list(d['keys'])
+			// Пустой массив — тоже «поле есть»: JS `defaultKeygen` тогда
+			// берёт только имя действия, а не ключ по параметрам.
+			o.keys_set = true
 		}
 		if 'lock' in d {
 			o.lock = cacher_lock_options(d['lock'])
@@ -861,9 +911,7 @@ fn (c &CacherBase) middleware_without_lock(ctx &Context, cache_key string, handl
 	entry := c.lookup(cache_key)!
 	if entry.found {
 		unsafe {
-			unsafe {
-				ctx.cached_result = true
-			}
+			ctx.cached_result = true
 		}
 		return any_value(entry.data)
 	}
@@ -892,20 +940,16 @@ fn (c &CacherBase) middleware_with_lock(ctx &Context, cache_key string, handler 
 				}
 			}
 			unsafe {
-			unsafe {
 				ctx.cached_result = true
 			}
-		}
 			return any_value(entry.data)
 		}
 	} else {
 		entry = c.lookup(cache_key)!
 		if entry.found {
 			unsafe {
-			unsafe {
 				ctx.cached_result = true
 			}
-		}
 			return any_value(entry.data)
 		}
 	}
@@ -914,9 +958,7 @@ fn (c &CacherBase) middleware_with_lock(ctx &Context, cache_key string, handler 
 	content := c.lookup(cache_key)!
 	if content.found && !cacher_is_nullish(content.data) {
 		unsafe {
-			unsafe {
 				ctx.cached_result = true
-			}
 		}
 		unlock.unlock()
 		return any_value(content.data)

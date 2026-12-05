@@ -196,7 +196,8 @@ pub fn (e &NewRelicTraceExporter) make_payload(span &Span) map[string]Dyn {
 		}
 	}
 	if span.has_error {
-		err := moleculer_error(span.error_message, 500, 'ERROR', map[string]Dyn{})
+		// Ошибка переносится целиком, если пришла объектом (см. zipkin.js).
+		err := span.error_obj or { moleculer_error(span.error_message, 500, 'ERROR', map[string]Dyn{}) }
 		if err_obj := e.BaseTraceExporter.error_to_object(Dyn(err)) {
 			if flat := e.BaseTraceExporter.flatten_tags_with(Dyn(err_obj), true, 'error') {
 				for k, v in flat {

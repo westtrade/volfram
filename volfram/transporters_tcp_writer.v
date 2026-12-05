@@ -1,5 +1,6 @@
 module volfram
 
+import io
 import net
 import time
 
@@ -228,10 +229,26 @@ fn (mut w TcpWriter) socket_for(node_id string) !&net.TcpConn {
 	}
 }
 
+// write_tcp_payload — записать весь кадр, включая частичные записи сокета.
+fn write_tcp_payload(mut writer io.Writer, payload []u8) ! {
+	mut written := 0
+	for written < payload.len {
+		n := writer.write(payload[written..])!
+		if n <= 0 {
+			return error('TCP socket write made no progress')
+		}
+		if n > payload.len - written {
+			return error('TCP socket write returned an invalid byte count: ${n}')
+		}
+		written += n
+	}
+}
+
 // write_payload — запись кадра в сокет; ошибка закрывает соединение
 // (JS: `socket.write(payload, cb)` + catch → `removeSocket`).
 fn (mut w TcpWriter) write_payload(node_id string, conn &net.TcpConn, payload []u8) ! {
-	conn.write(payload) or {
+	mut socket := conn
+	write_tcp_payload(mut socket, payload) or {
 		w.remove_socket(node_id)
 		return IError(moleculer_error("Unable to send packet to '${node_id}': ${err.msg()}",
 			500, 'TRANSPORT_ERROR', map[string]Dyn{}))

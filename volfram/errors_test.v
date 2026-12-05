@@ -6,11 +6,15 @@ fn any_str(v Dyn) string {
 }
 
 fn test_timeout_error() {
+	// Эталон: `class TimeoutError extends ExtendableError {}` —
+	// `references/moleculer/src/errors.js:55`. У него только `name` и `message`:
+	// ни `code`, ни `type` не заданы (`undefined` в JS), `retryable` = false.
 	err := timeout_error('Operation timed out')
+	assert err.name == 'TimeoutError'
 	assert err.message == 'Operation timed out'
-	assert err.code() == 504
-	assert err.typ == 'TIMEOUT'
-	assert err.retryable == true
+	assert err.code() == 0
+	assert err.typ == ''
+	assert err.retryable == false
 }
 
 fn test_moleculer_error() {

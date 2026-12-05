@@ -187,6 +187,10 @@ fn (mut d Amqp10Driver) send(topic string, data []u8, meta Dyn) ! {
 	return IError(amqp10_driver_not_connected('send'))
 }
 
+fn (mut d Amqp10Driver) publish(packet Packet) ! {
+	d.t.publish(packet)!
+}
+
 // TransporterAMQP10 — AMQP 1.0 транспорт (порт `class Amqp10Transporter`).
 @[heap]
 pub struct TransporterAMQP10 {

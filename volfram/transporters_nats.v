@@ -334,6 +334,10 @@ fn (mut d NatsDriver) send(topic string, data []u8, meta Dyn) ! {
 	d.t.client.publish(topic, data)!
 }
 
+fn (mut d NatsDriver) publish(packet Packet) ! {
+	d.t.publish(packet)!
+}
+
 // TransporterNATS — NATS-транспорт (JS: `class NatsTransporter`).
 pub struct TransporterNATS {
 	TransporterBase

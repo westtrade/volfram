@@ -85,3 +85,38 @@ pub fn (x &ConsoleLogger) str() string {
 pub fn (x &TransporterFake) str() string {
 	return 'TransporterFake'
 }
+
+// str — компактное представление (без autostr).
+pub fn (x &CallResult) str() string {
+	return 'CallResult'
+}
+
+// str — компактное представление (без autostr).
+pub fn (x &CallInterceptBox) str() string {
+	return 'CallInterceptBox'
+}
+
+// str — компактное представление (без autostr).
+pub fn (x &PingState) str() string {
+	return 'PingState'
+}
+
+// str — компактное представление (без autostr).
+pub fn (x &LocalTransitHooks) str() string {
+	return 'LocalTransitHooks'
+}
+
+// str — компактное представление (без autostr).
+pub fn (x &DiscovererToTransitHooks) str() string {
+	return 'DiscovererToTransitHooks'
+}
+
+// str — компактное представление (без autostr).
+pub fn (x &Undef) str() string {
+	return 'Undef'
+}
+
+// str — компактное представление (без autostr).
+pub fn (x &NullValue) str() string {
+	return 'NullValue'
+}

@@ -269,6 +269,32 @@ fn test_keygen_with_meta_and_headers_prefixes() {
 	assert key == 'users.get:"acme"'
 }
 
+fn test_keygen_null_value_and_empty_keys() {
+	c := new_cacher_base(none)
+	// JS `_generateKeyFromObject(null)` → "null", `undefined` → "undefined".
+	assert cacher_key_from_object(Dyn(null_value())) == Dyn('null')
+	assert cacher_key_from_object(none) == Dyn('undefined')
+	// JS возвращает для Date число (`obj.valueOf()`), для остальных — строку.
+	date_key := cacher_key_from_object(Dyn(time.parse_iso8601('2021-02-28T16:31:08.608Z') or { panic(err) }))
+	assert date_key is i64
+	assert date_key.str() == '1614529868608'
+
+	// JS: `keys: []` — пустой массив истинен, поэтому `defaultKeygen` отдаёт
+	// только имя действия, а не ключ по параметрам.
+	action := {
+		'name': Dyn('users.get')
+	}
+	mut ctx := new_context(none, none)
+	ctx.params = Dyn(map[string]Dyn{
+		'id': Dyn(5)
+	})
+	opts := cache_options_from_dyn(Dyn(map[string]Dyn{
+		'keys': Dyn([]Dyn{})
+	}))
+	assert opts.keys_set
+	assert c.default_keygen(Dyn(action), opts, &ctx) == 'users.get'
+}
+
 fn test_get_cache_key_uses_action_name() {
 	c := new_cacher_base(none)
 	action := {

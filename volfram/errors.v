@@ -14,6 +14,16 @@ module volfram
 // Нужен там, где MoleculerJS работает с произвольными объектами (`data`).
 pub interface Dyn {}
 
+// Undef — маркер JS `undefined`: поля, которого в объекте нет.
+//
+// В V нет отдельного значения `undefined`, а отличать «поля нет» от `null`
+// обязательно: `_.pick` оставляет `null`, но выбрасывает `undefined`, и от
+// этого зависит, например, `version`/`settings`/`dependencies` в
+// `ServiceCatalog.getLocalNodeServices()`. Поэтому порт заводит собственный
+// пустой тип-маркер: в карте `Dyn` он значит «поле не задано», а слой
+// сериализации (`json_encode_any`) пропускает такой ключ.
+pub struct Undef {}
+
 // MoleculerError — базовый тип всех ошибок фреймворка.
 pub struct MoleculerError {
 pub mut:
@@ -25,6 +35,23 @@ pub mut:
 	retryable bool
 	node_id   string // JS-поле `nodeID`, заполняется при передаче по сети
 	stack     string
+	// data_list — `data` в виде массива.
+	//
+	// Валидация присылает в `ValidationError` СПИСОК ошибок полей
+	// (`references/moleculer/src/validator.js`, `{action, field, type, message}`),
+	// а `data` в порте — карта. Массив держится отдельным полем, чтобы не
+	// менять тип `data` у всех остальных ошибок; `data_is_list` говорит,
+	// какое из двух полей печатать.
+	data_list    []Dyn
+	data_is_list bool
+	// data_set — `data` была задана явно, пусть и пустым объектом.
+	//
+	// В JS `{data: {}}` и отсутствие `data` — разные значения (`JSON.stringify`
+	// печатает `"data":{}` в первом случае), а `map[string]Dyn{}` в V
+	// неотличима от «не задана». Флаг ставится только там, где конструктор
+	// получил объект: `new Errors.ValidationError("...", "...", {})`
+	// (`references/moleculer/src/errors.js:76-96`).
+	data_set bool
 }
 
 // msg — текст ошибки. Вместе с code() делает MoleculerError совместимым с IError.
@@ -65,6 +92,60 @@ fn int_field(data map[string]Dyn, key string) int {
 	return if v is int { v as int } else { 0 }
 }
 
+// js_field_str — значение поля так, как его напечатала бы строка-шаблон JS:
+// `undefined` для отсутствующего/`undefined` поля, текст для строки, цифры для
+// числа, `true`/`false` для булева. Нужно там, где эталон подставляет поле в
+// сообщение БЕЗ проверки (`references/moleculer/src/errors.js:216-260`).
+fn js_field_str(data map[string]Dyn, key string) string {
+	v := data[key] or { return 'undefined' }
+	if v is Undef || is_null(v) {
+		return 'undefined'
+	}
+	if v is string {
+		return v as string
+	}
+	if v is int {
+		return (v as int).str()
+	}
+	if v is i64 {
+		return (v as i64).str()
+	}
+	if v is f64 {
+		f := v as f64
+		// `String(2)` в JS печатает `2`, а `f.str()` в V — `2.0`; целые
+		// значения приводим к целому тексту.
+		if f == f64(i64(f)) && f < 9.0e18 && f > -9.0e18 {
+			return i64(f).str()
+		}
+		return f.str()
+	}
+	if v is bool {
+		return if v as bool { 'true' } else { 'false' }
+	}
+	return json_encode_any(v)
+}
+
+// js_truthy — JS-истинность поля: `undefined`/`null`/`0`/`''`/`false` ложны.
+fn js_truthy(data map[string]Dyn, key string) bool {
+	v := data[key] or { return false }
+	if v is Undef || is_null(v) {
+		return false
+	}
+	if v is string {
+		return (v as string) != ''
+	}
+	if v is int {
+		return (v as int) != 0
+	}
+	if v is f64 {
+		return (v as f64) != 0
+	}
+	if v is bool {
+		return v as bool
+	}
+	return true
+}
+
 // map_field — вложенный объект из data; нет ключа или другой тип → пустая карта.
 fn map_field(data map[string]Dyn, key string) map[string]Dyn {
 	v := data[key] or { return map[string]Dyn{} }
@@ -88,10 +169,14 @@ fn new_error(name string, message string, code int, typ string, data map[string]
 
 // ---- конструкторы, по одному на JS-класс ----
 
-// timeout_error — TimeoutError. В оригинале это пустой наследник ExtendableError
-// без кода и типа; здесь код 504 и тип TIMEOUT заданы явно (расширение порта).
+// timeout_error — TimeoutError.
+//
+// В оригинале это ПУСТОЙ наследник `ExtendableError`
+// (`references/moleculer/src/errors.js:55`): у него есть только имя и текст,
+// без кода, типа и признака `retryable`. Код 504 и тип `TIMEOUT` порт раньше
+// задавал сам — это расходилось с эталоном (`{name, message, retryable:false}`).
 pub fn timeout_error(message string) MoleculerError {
-	return new_error('TimeoutError', message, 504, 'TIMEOUT', map[string]Dyn{}, true)
+	return new_error('TimeoutError', message, 0, '', map[string]Dyn{}, false)
 }
 
 // moleculer_error — MoleculerError(message, code, type, data). Код по умолчанию 500.
@@ -126,7 +211,7 @@ pub fn service_not_found_error(data map[string]Dyn) MoleculerError {
 	node_id := str_field(data, 'nodeID')
 	action := str_field(data, 'action')
 	service := str_field(data, 'service')
-	version := str_field(data, 'version')
+	version := js_field_str(data, 'version')
 
 	mut message := ''
 	if node_id != '' && action != '' {
@@ -136,7 +221,10 @@ pub fn service_not_found_error(data map[string]Dyn) MoleculerError {
 	}
 
 	// В оригинале вторая пара if-ов перекрывает первую: service важнее action.
-	if service != '' && version != '' {
+	// `version` проверяется на JS-истинность: `{service:"greeter", version:123}`
+	// даёт `Service '123.greeter' not found.`
+	// (`references/moleculer/src/errors.js:177-179`).
+	if service != '' && js_truthy(data, 'version') {
 		message = "Service '${version}.${service}' not found."
 	} else if service != '' {
 		message = "Service '${service}' not found."
@@ -161,8 +249,8 @@ pub fn service_not_available_error(data map[string]Dyn) MoleculerError {
 
 // request_timeout_error — RequestTimeoutError(data).
 pub fn request_timeout_error(data map[string]Dyn) MoleculerError {
-	action := str_field(data, 'action')
-	node_id := str_field(data, 'nodeID')
+	action := js_field_str(data, 'action')
+	node_id := js_field_str(data, 'nodeID')
 	return new_error('RequestTimeoutError',
 		"Request is timed out when call '${action}' action on '${node_id}' node.",
 		504, 'REQUEST_TIMEOUT', data, true)
@@ -170,8 +258,8 @@ pub fn request_timeout_error(data map[string]Dyn) MoleculerError {
 
 // request_skipped_error — RequestSkippedError(data).
 pub fn request_skipped_error(data map[string]Dyn) MoleculerError {
-	action := str_field(data, 'action')
-	node_id := str_field(data, 'nodeID')
+	action := js_field_str(data, 'action')
+	node_id := js_field_str(data, 'nodeID')
 	return new_error('RequestSkippedError',
 		"Calling '${action}' is skipped because timeout reached on '${node_id}' node.",
 		514, 'REQUEST_SKIPPED', data, false)
@@ -179,8 +267,8 @@ pub fn request_skipped_error(data map[string]Dyn) MoleculerError {
 
 // request_rejected_error — RequestRejectedError(data).
 pub fn request_rejected_error(data map[string]Dyn) MoleculerError {
-	action := str_field(data, 'action')
-	node_id := str_field(data, 'nodeID')
+	action := js_field_str(data, 'action')
+	node_id := js_field_str(data, 'nodeID')
 	return new_error('RequestRejectedError',
 		"Request is rejected when call '${action}' action on '${node_id}' node.",
 		503, 'REQUEST_REJECTED', data, true)
@@ -188,8 +276,8 @@ pub fn request_rejected_error(data map[string]Dyn) MoleculerError {
 
 // queue_is_full_error — QueueIsFullError(data).
 pub fn queue_is_full_error(data map[string]Dyn) MoleculerError {
-	action := str_field(data, 'action')
-	node_id := str_field(data, 'nodeID')
+	action := js_field_str(data, 'action')
+	node_id := js_field_str(data, 'nodeID')
 	return new_error('QueueIsFullError',
 		"Queue is full. Request '${action}' action on '${node_id}' node is rejected.",
 		429, 'QUEUE_FULL', data, true)
@@ -201,10 +289,24 @@ pub fn validation_error(message string, typ string, data map[string]Dyn) Molecul
 		if typ == '' { 'VALIDATION_ERROR' } else { typ }, data, false)
 }
 
+// validation_error_any — ValidationError с `data` ЛЮБОГО вида.
+//
+// Валидатор собирает список ошибок полей и кладёт его в `data` массивом
+// (`references/moleculer/src/validator.js:38-70`), поэтому `validation_error`
+// с картой тут не годится: `data` держится в `data_list`.
+pub fn validation_error_list(message string, typ string, data []Dyn) MoleculerError {
+	mut err := new_error('ValidationError', message, 422,
+		if typ == '' { 'VALIDATION_ERROR' } else { typ }, map[string]Dyn{}, false)
+	err.data_list = data
+	err.data_is_list = true
+	err.data_set = true
+	return err
+}
+
 // max_call_level_error — MaxCallLevelError(data).
 pub fn max_call_level_error(data map[string]Dyn) MoleculerError {
-	level := int_field(data, 'level')
-	node_id := str_field(data, 'nodeID')
+	level := js_field_str(data, 'level')
+	node_id := js_field_str(data, 'nodeID')
 	return new_error('MaxCallLevelError',
 		"Request level is reached the limit (${level}) on '${node_id}' node.",
 		500, 'MAX_CALL_LEVEL', data, false)
@@ -226,12 +328,15 @@ pub fn graceful_stop_timeout_error(data map[string]Dyn) MoleculerError {
 	service := map_field(data, 'service')
 	if service.len > 0 {
 		name := str_field(service, 'name')
-		version := str_field(service, 'version')
+		// `version` переносится КАК ЕСТЬ: в эталоне это поле сервиса, а оно
+		// бывает числом (`references/moleculer/src/errors.js:404-415`).
+		mut payload := map[string]Dyn{}
+		payload['name'] = Dyn(name)
+		if v := service['version'] {
+			payload['version'] = v
+		}
 		return new_error('GracefulStopTimeoutError',
-			"Unable to stop '${name}' service gracefully.", 500, 'GRACEFUL_STOP_TIMEOUT', {
-				'name':    Dyn(name)
-				'version': Dyn(version)
-			}, false)
+			"Unable to stop '${name}' service gracefully.", 500, 'GRACEFUL_STOP_TIMEOUT', payload, false)
 	}
 
 	return new_error('GracefulStopTimeoutError',
@@ -313,6 +418,21 @@ pub fn recreate_error(plain MoleculerError) ?MoleculerError {
 	}
 }
 
+// recreate_error_names — известно ли регенератору имя класса ошибки.
+//
+// Отдельная проверка нужна там, где решение принимается по имени, а не по
+// результату: `MoleculerError` по умолчанию носит имя `MoleculerError`,
+// поэтому `recreate_error` «узнаёт» и обычный `Error`, положенный в плоскую
+// карту (`references/moleculer/src/errors.js:530-570`).
+pub fn recreate_error_names(name string) bool {
+	return name in ['MoleculerError', 'MoleculerRetryableError', 'MoleculerServerError',
+		'MoleculerClientError', 'ValidationError', 'ServiceNotFoundError',
+		'ServiceNotAvailableError', 'RequestTimeoutError', 'RequestSkippedError',
+		'RequestRejectedError', 'QueueIsFullError', 'MaxCallLevelError',
+		'GracefulStopTimeoutError', 'ProtocolVersionMismatchError',
+		'InvalidPacketDataError', 'ServiceSchemaError', 'BrokerOptionsError']
+}
+
 // CustomRestorer — хук для восстановления собственных ошибок приложения.
 pub type CustomRestorer = fn (plain MoleculerError, payload_sender string) ?MoleculerError
 
@@ -356,27 +476,75 @@ pub fn (r &Regenerator) extract_plain_error(plain MoleculerError) MoleculerError
 	return out
 }
 
+// extract_plain_error_map — `extractPlainError` из эталона: ПЛОСКИЙ объект
+// ровно с теми ключами, что были у источника.
+//
+// В JS метод всегда возвращает все восемь полей, но значения берутся как
+// есть (`references/moleculer/src/errors.js:559-570`), поэтому у обычного
+// `Error` `code`/`type`/`data` остаются `undefined`. В V `MoleculerError`
+// такого «отсутствующего» состояния не знает (у него `code = 500`,
+// `retryable = false`), поэтому здесь карта собирается по наличию ключей:
+// `JSON.stringify` выбрасывает `undefined`-свойства, и на проводе результат
+// совпадает с эталонным.
+pub fn (r &Regenerator) extract_plain_error_map(plain Dyn) map[string]Dyn {
+	mut out := map[string]Dyn{}
+	if plain is MoleculerError {
+		out['name'] = Dyn(plain.name)
+		out['message'] = Dyn(plain.message)
+		out['nodeID'] = Dyn(if plain.node_id != '' { plain.node_id } else { r.node_id })
+		if plain.error_code != 0 {
+			out['code'] = Dyn(plain.error_code)
+		}
+		if plain.typ != '' {
+			out['type'] = Dyn(plain.typ)
+		}
+		out['retryable'] = Dyn(plain.retryable)
+		if plain.stack != '' {
+			out['stack'] = Dyn(plain.stack)
+		}
+		if plain.data.len > 0 {
+			out['data'] = Dyn(plain.data)
+		}
+		return out
+	}
+	m := as_map(plain)
+	for key in ['name', 'message', 'code', 'type', 'retryable', 'stack', 'data'] {
+		if val := m[key] {
+			if val is Undef {
+				continue
+			}
+			out[key] = val
+		}
+	}
+	node_id := str_field(m, 'nodeID')
+	out['nodeID'] = Dyn(if node_id != '' { node_id } else { r.node_id })
+	return out
+}
+
 // create_default_error — запасная ошибка для незнакомого имени.
-fn (r &Regenerator) create_default_error(plain MoleculerError) MoleculerError {
+// В JS это `new Error(message)` с переносом полей, причём имя берётся из
+// исходной ошибки (`err.name = plainError.name`), а не остаётся «Error».
+pub fn (r &Regenerator) create_default_error(plain MoleculerError) MoleculerError {
 	return MoleculerError{
-		name:      'Error'
+		name:      plain.name
 		message:   plain.message
 		error_code: plain.error_code
 		typ:       plain.typ
 		data:      plain.data
-		retryable: plain.retryable
+		// `retryable` НЕ копируется: в JS `new Error()` этого поля не имеет,
+		// а `_restoreExternalFields` выставит его отдельно, если нужно.
 		stack:     plain.stack
 	}
 }
 
 // restore_external_fields — возвращает retryable и nodeID (из ошибки или от отправителя).
-fn (r &Regenerator) restore_external_fields(plain MoleculerError, mut err MoleculerError, payload_sender string) {
+pub fn (r &Regenerator) restore_external_fields(plain MoleculerError, mut err MoleculerError, payload_sender string) {
 	err.retryable = plain.retryable
 	err.node_id = if plain.node_id != '' { plain.node_id } else { payload_sender }
 }
 
 // restore_stack — переносит стек, если он пришёл по сети.
-fn (r &Regenerator) restore_stack(plain MoleculerError, mut err MoleculerError) {
+pub fn (r &Regenerator) restore_stack(plain MoleculerError, mut err MoleculerError) {
 	if plain.stack != '' {
 		err.stack = plain.stack
 	}

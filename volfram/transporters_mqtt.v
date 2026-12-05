@@ -274,6 +274,10 @@ fn (mut d MqttDriver) send(topic string, data []u8, meta Dyn) ! {
 	d.t.client.publish(topic, data, d.t.options.qos)!
 }
 
+fn (mut d MqttDriver) publish(packet Packet) ! {
+	d.t.publish(packet)!
+}
+
 // TransporterMQTT — MQTT-транспорт (порт `class MqttTransporter`).
 @[heap]
 pub struct TransporterMQTT {

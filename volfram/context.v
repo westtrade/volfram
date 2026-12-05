@@ -41,6 +41,11 @@ pub mut:
 	// Служебные поля, которые брокер заполняет по ходу вызова.
 	retry_count int
 	fallback_res Dyn
+	// Поля, которые пришли от вызывающей стороны, но не описаны выше
+	// (`groups` у emit, `fallbackResponse`, пользовательские ключи).
+	// В JS `ctx.options` — тот же объект, что передал вызывающий, и
+	// `toJSON` возвращает его целиком, поэтому сохраняем остаток как есть.
+	extra map[string]Dyn
 }
 
 // CallDefinition — описание одного вызова для mcall.
@@ -248,6 +253,143 @@ pub fn (ctx &Context) copy(ep ?Dyn) Context {
 	return new_ctx
 }
 
+// is_action_endpoint — эндпоинт относится к действию (`ep?.action != null`).
+pub fn (ctx &Context) is_action_endpoint(ep Dyn) bool {
+	return endpoint_is_action(ep)
+}
+
+// is_event_endpoint — эндпоинт относится к событию (`ep?.event != null`).
+pub fn (ctx &Context) is_event_endpoint(ep Dyn) bool {
+	return endpoint_is_event(ep)
+}
+
+// to_json — печатное представление контекста (порт `toJSON`).
+//
+// Набор полей повторяет `pick(this, [...])` из JS. Отличия JS, которые
+// приходится воспроизводить явно:
+//   - `pick` выбрасывает `undefined`, но оставляет `null`, поэтому
+//     отсутствующие `service`/`action`/`event`/`eventGroups` не выводятся,
+//     а `caller`, `parentID`, `needAck`, `ackID` выводятся как null;
+//   - в V нет отдельного «не задано» у строки и bool, поэтому пустая
+//     строка и `false` трактуются как null — в JS эти поля выставляются
+//     либо реальным значением, либо null.
+pub fn (ctx &Context) to_json() map[string]Dyn {
+	mut m := map[string]Dyn{}
+	m['id'] = Dyn(ctx.id)
+	m['nodeID'] = Dyn(ctx.node_id)
+	if a := ctx.action {
+		if n := action_name(a) {
+			if n != '' {
+				mut act := map[string]Dyn{}
+				act['name'] = Dyn(n)
+				m['action'] = Dyn(act)
+			}
+		}
+	}
+	if e := ctx.event {
+		if n := event_name_of(e) {
+			if n != '' {
+				mut ev := map[string]Dyn{}
+				ev['name'] = Dyn(n)
+				m['event'] = Dyn(ev)
+			}
+		}
+	}
+	if sv := ctx.service {
+		name := service_name_of(sv)
+		version := service_version_of(sv)
+		full := service_full_name(sv)
+		// `undefined`-сервис в V приходит как `Undef{}` или пустая запись.
+		if name != '' || version != '' || full != '' {
+			mut svc := map[string]Dyn{}
+			svc['name'] = Dyn(name)
+			svc['version'] = Dyn(version)
+			svc['fullName'] = Dyn(full)
+			m['service'] = Dyn(svc)
+		}
+	}
+	m['options'] = Dyn(ctx.options_to_map())
+	if ctx.parent_id != '' {
+		m['parentID'] = Dyn(ctx.parent_id)
+	} else {
+		m['parentID'] = null_value()
+	}
+	if ctx.caller != '' {
+		m['caller'] = Dyn(ctx.caller)
+	} else {
+		m['caller'] = null_value()
+	}
+	m['level'] = Dyn(ctx.level)
+	m['params'] = ctx.params
+	m['meta'] = Dyn(ctx.meta)
+	m['headers'] = Dyn(ctx.headers)
+	m['responseHeaders'] = Dyn(ctx.response_headers)
+	m['requestID'] = Dyn(ctx.request_id)
+	if t := ctx.tracing {
+		m['tracing'] = t
+	} else {
+		m['tracing'] = null_value()
+	}
+	if sp := ctx.span {
+		m['span'] = sp
+	} else {
+		m['span'] = null_value()
+	}
+	if ctx.need_ack {
+		m['needAck'] = Dyn(true)
+	} else {
+		m['needAck'] = null_value()
+	}
+	if ctx.ack_id != '' {
+		m['ackID'] = Dyn(ctx.ack_id)
+	} else {
+		m['ackID'] = null_value()
+	}
+	m['eventName'] = Dyn(ctx.event_name)
+	m['eventType'] = Dyn(ctx.event_type)
+	// В JS `eventGroups` бывает null (конструктор) или undefined (emit без
+	// групп); в обоих случаях `pick` не даёт массива, поэтому пустой список
+	// не выводится.
+	if ctx.event_groups.len > 0 {
+		m['eventGroups'] = Dyn(ctx.event_groups)
+	}
+	m['cachedResult'] = Dyn(ctx.cached_result)
+	return m
+}
+
+// options_to_map — поля опций вызова, которые реально заданы.
+fn (ctx &Context) options_to_map() map[string]Dyn {
+	mut m := map[string]Dyn{}
+	if t := ctx.options.timeout {
+		m['timeout'] = Dyn(t)
+	}
+	if r := ctx.options.retries {
+		m['retries'] = Dyn(r)
+	}
+	if r := ctx.options.request_id {
+		m['requestID'] = Dyn(r)
+	}
+	if c := ctx.options.caller {
+		m['caller'] = Dyn(c)
+	}
+	if t := ctx.options.tracing {
+		m['tracing'] = Dyn(t)
+	}
+	if ctx.options.meta.len > 0 {
+		m['meta'] = Dyn(ctx.options.meta)
+	}
+	if ctx.options.headers.len > 0 {
+		m['headers'] = Dyn(ctx.options.headers)
+	}
+	// Остаток опций (в JS это поля того же объекта, что передал вызывающий).
+	for k, v in ctx.options.extra {
+		if k !in m {
+			m[k] = v
+		}
+	}
+	return m
+}
+
 // set_endpoint — привязывает контекст к эндпоинту действия или события.
 pub fn (mut ctx Context) set_endpoint(endpoint ?Dyn) {
 	ep := endpoint or {
@@ -255,6 +397,9 @@ pub fn (mut ctx Context) set_endpoint(endpoint ?Dyn) {
 		return
 	}
 	ctx.endpoint = ep
+	// В JS `this.nodeID = ep.id` выполняется ВСЕГДА: у эндпоинта без id
+	// это `undefined`, то есть прежнее значение стирается. Пустая строка —
+	// ближайший эквивалент в V.
 	ctx.node_id = endpoint_id(ep)
 	if endpoint_is_action(ep) {
 		ctx.action = endpoint_action(ep)
@@ -420,72 +565,232 @@ pub fn (ctx &Context) to_info() ContextInfo {
 // ServiceItem тела заменяются прямыми обращениями к полям.
 
 fn endpoint_id(ep Dyn) string {
-	_ = ep
+	if ep is ActionEndpoint {
+		return ep.id
+	}
+	if ep is EventEndpoint {
+		return ep.id
+	}
+	// Каталоги эндпоинтов хранят БАЗОВЫЙ указатель (`[]&Endpoint`), и упаковка
+	// `Dyn(ep)` теряет конкретный тип: бокс `&EventEndpoint` → `&Endpoint`
+	// запоминает статический тип. Без этой ветки `ctx.copy(ep)` оставлял
+	// `node_id` пустым, и событие уходило без адресата.
+	if ep is Endpoint {
+		return ep.id
+	}
+	if ep is map[string]Dyn {
+		return str_of(ep['id'])
+	}
 	return ''
 }
 
+// endpoint_is_action — эндпоинт действия (`ep.action != null` в JS).
 fn endpoint_is_action(ep Dyn) bool {
-	_ = ep
-	return true
+	if ep is ActionEndpoint {
+		return true
+	}
+	if ep is EventEndpoint {
+		return false
+	}
+	if ep is map[string]Dyn {
+		if 'action' in ep {
+			return ep['action'] !is NullValue
+		}
+	}
+	return false
 }
 
+// endpoint_is_event — эндпоинт события (`ep.event != null` в JS).
 fn endpoint_is_event(ep Dyn) bool {
-	_ = ep
+	if ep is EventEndpoint {
+		return true
+	}
+	if ep is ActionEndpoint {
+		return false
+	}
+	if ep is map[string]Dyn {
+		if 'event' in ep {
+			return ep['event'] !is NullValue
+		}
+	}
 	return false
 }
 
 fn endpoint_action(ep Dyn) ?Dyn {
-	return ep
+	if ep is ActionEndpoint {
+		return Dyn(ep.action)
+	}
+	if ep is map[string]Dyn {
+		if 'action' in ep && ep['action'] !is NullValue {
+			return ep['action']
+		}
+	}
+	return none
 }
 
 fn endpoint_event(ep Dyn) ?Dyn {
-	_ = ep
+	if ep is EventEndpoint {
+		return Dyn(ep.event)
+	}
+	if ep is map[string]Dyn {
+		if 'event' in ep && ep['event'] !is NullValue {
+			return ep['event']
+		}
+	}
 	return none
 }
 
+// action_service — служба, которой принадлежит действие (`action.service`).
 fn action_service(action ?Dyn) ?Dyn {
-	_ = action
+	if a := action {
+		if a is ActionEndpoint {
+			if a.service != unsafe { nil } {
+				return Dyn(a.service)
+			}
+		}
+		if a is map[string]Dyn {
+			if 'service' in a && a['service'] !is NullValue {
+				return a['service']
+			}
+		}
+	}
 	return none
 }
 
+// action_name — имя действия (`action.name`).
 fn action_name(action Dyn) ?string {
+	if action is ActionEndpoint {
+		return str_of(action.action['name'])
+	}
 	if action is string {
 		return action as string
 	}
-	return none
-}
-
-fn event_service(event ?Dyn) ?Dyn {
-	_ = event
-	return none
-}
-
-fn event_name_of(event Dyn) ?string {
-	if event is string {
-		return event as string
+	if action is map[string]Dyn {
+		if 'name' in action && action['name'] is string {
+			return action['name']
+		}
 	}
 	return none
 }
 
+// event_service — служба, которой принадлежит событие (`event.service`).
+fn event_service(event ?Dyn) ?Dyn {
+	if e := event {
+		if e is EventEndpoint {
+			if e.service != unsafe { nil } {
+				return Dyn(e.service)
+			}
+		}
+		if e is map[string]Dyn {
+			if 'service' in e && e['service'] !is NullValue {
+				return e['service']
+			}
+		}
+	}
+	return none
+}
+
+// event_name_of — имя события (`event.name`).
+fn event_name_of(event Dyn) ?string {
+	if event is EventEndpoint {
+		return str_of(event.event['name'])
+	}
+	if event is string {
+		return event as string
+	}
+	if event is map[string]Dyn {
+		if 'name' in event && event['name'] is string {
+			return event['name']
+		}
+	}
+	return none
+}
+
+// service_full_name — `fullName` службы либо её короткое имя.
 fn service_full_name(service Dyn) string {
-	_ = service
+	if service is ServiceItem {
+		if service.full_name != '' {
+			return service.full_name
+		}
+		return service.name
+	}
+	if service is map[string]Dyn {
+		if 'fullName' in service && service['fullName'] is string && service['fullName'] != '' {
+			return service['fullName']
+		}
+		return str_of(service['name'])
+	}
+	return ''
+}
+
+// service_version — версия службы (в JS `service.version`).
+fn service_version_of(service Dyn) string {
+	if service is ServiceItem {
+		return service.version
+	}
+	if service is map[string]Dyn {
+		return str_of(service['version'])
+	}
+	return ''
+}
+
+// service_name — короткое имя службы (в JS `service.name`).
+fn service_name_of(service Dyn) string {
+	if service is ServiceItem {
+		return service.name
+	}
+	if service is map[string]Dyn {
+		return str_of(service['name'])
+	}
 	return ''
 }
 
 fn span_id(span Dyn) string {
+	if span is map[string]Dyn {
+		return str_of(span['id'])
+	}
 	if span is string {
-		return span as string
+		return span
 	}
 	return ''
 }
 
 fn span_trace_id(span Dyn) string {
-	_ = span
+	if span is map[string]Dyn {
+		return str_of(span['traceID'])
+	}
 	return ''
 }
 
 fn span_sampled(span Dyn) bool {
-	_ = span
+	if span is map[string]Dyn {
+		return bool_field(span, 'sampled')
+	}
+	return false
+}
+
+// str_of — строка из Dyn: строку возвращаем как есть, число печатаем.
+fn str_of(v Dyn) string {
+	if v is string {
+		return v
+	}
+	if v is int {
+		return v.str()
+	}
+	if v is f64 {
+		return v.str()
+	}
+	if v is bool {
+		return v.str()
+	}
+	return ''
+}
+
+// bool_field — логическое поле карты.
+fn bool_field(m map[string]Dyn, key string) bool {
+	if key in m && m[key] is bool {
+		return m[key]
+	}
 	return false
 }
 

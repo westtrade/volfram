@@ -1,5 +1,7 @@
 module volfram
 
+import time
+
 // Тесты порта `src/serializers/cbor.js` (volfram/serializers_cbor.v).
 
 fn test_cbor_serializer_roundtrip() {
@@ -83,4 +85,45 @@ fn test_cbor_serializer_rejects_non_object() {
 	}
 	assert false, 'ожидалась ошибка: массив вместо объекта'
 
+}
+
+fn test_cbor_date_is_tag_1() {
+	// cbor-x кодирует `Date` тегом 1: целые секунды — целым, миллисекунды —
+	// float64. Это единственный способ обменяться датой с JS-узлом.
+	s := new_cbor_serializer(none)
+	mut whole := map[string]Dyn{}
+	whole['at'] = Dyn(time.unix(1667775587))
+	buf := s.serialize(whole, 'REQ')!
+	// 0xa1 0x62 'at' 0xc1 0x1a <4 байта секунд>
+	assert buf.hex() == 'a1626174c11a63683c63'
+	back := s.deserialize(buf, 'REQ')!
+	assert back['at'] is time.Time
+	assert (back['at'] as time.Time).unix_milli() == 1667775587000
+
+	mut with_ms := map[string]Dyn{}
+	with_ms['at'] = Dyn(time.unix_milli(1667775587001))
+	buf2 := s.serialize(with_ms, 'REQ')!
+	assert buf2.hex() == 'a1626174c1fb41d8da0f18c01062'
+	back2 := s.deserialize(buf2, 'REQ')!
+	assert (back2['at'] as time.Time).unix_milli() == 1667775587001
+}
+
+fn assert_cbor_invalid_packet(data []u8) {
+	cbor_decode(data) or {
+		assert err is MoleculerError
+		assert (err as MoleculerError).typ == 'INVALID_PACKET_DATA'
+		return
+	}
+	assert false, 'ожидалась ошибка INVALID_PACKET_DATA: ${data.hex()}'
+}
+
+fn test_cbor_rejects_overflowing_lengths() {
+	// Девять байтов: маркер длины u64 и u64::MAX. До проверки нельзя
+	// преобразовывать длину в int, выделять память или резать срез.
+	for initial in [u8(0x5b), 0x7b, 0x9b, 0xbb] {
+		mut data := [initial]
+		data << []u8{len: 8, init: 0xff}
+		assert data.len == 9
+		assert_cbor_invalid_packet(data)
+	}
 }

@@ -23,9 +23,11 @@ module volfram
 //   * `is_discoverer_instance(v)` — аналог `isInheritedClass(opt, Discoverers.Base)`.
 //
 // Отличия от оригинала, неизбежные в V 0.5.2:
-//   * `Etcd3` и `Redis` не портированы (см. TODO(port)): их имена известны
-//     (чтобы конфиг с `etcd3://`/`redis://` падал внятно), но фабрика
-//     возвращает `MoleculerError` с типом `DISCOVERER_NOT_PORTED`;
+//   * `Etcd3` не портирован (см. TODO(port)): имя известно (чтобы конфиг с
+//     `etcd3://` падал внятно), но фабрика возвращает `MoleculerError`
+//     с типом `DISCOVERER_NOT_PORTED`. `Redis` портирован целиком
+//     (`registry_discoverers_redis.v`) и создаётся фабрикой без клиента:
+//     `ioredis` в порте нет, клиент внедряется в поле `client`;
 //   * экземпляр через `Dyn` не передать: указатель, положенный в интерфейс,
 //     достаётся только копией значения, поэтому `resolve_discoverer_ref` на
 //     экземпляре возвращает `DISCOVERER_INSTANCE_UNSUPPORTED`. Готовый
@@ -43,8 +45,8 @@ module volfram
 pub enum DiscovererKind {
 	base
 	local
-	// TODO(port): `etcd3` и `redis` — после порта `discoverers/etcd3.js`
-	// и `discoverers/redis.js`.
+	redis
+	// TODO(port): `etcd3` — после порта `discoverers/etcd3.js`.
 }
 
 // DiscovererRef — ссылка на экземпляр обнаружения (в JS — сам экземпляр).
@@ -52,14 +54,15 @@ pub enum DiscovererKind {
 // Поле `kind` задаёт, какой из указателей значим; второй при этом `nil`.
 pub struct DiscovererRef {
 pub mut:
-	kind  DiscovererKind   = .local
-	base  &DiscovererBase  = unsafe { nil }
-	local &LocalDiscoverer = unsafe { nil }
+	kind  DiscovererKind    = .local
+	base  &DiscovererBase   = unsafe { nil }
+	local &LocalDiscoverer  = unsafe { nil }
+	redis &RedisDiscoverer  = unsafe { nil }
 }
 
 // is_valid — в ссылке есть живой экземпляр.
 pub fn (d &DiscovererRef) is_valid() bool {
-	return d.base != unsafe { nil } || d.local != unsafe { nil }
+	return d.base != unsafe { nil } || d.local != unsafe { nil } || d.redis != unsafe { nil }
 }
 
 // name — каноническое имя типа (`'Base'`, `'Local'`).
@@ -67,6 +70,7 @@ pub fn (d &DiscovererRef) name() string {
 	return match d.kind {
 		.base { 'Base' }
 		.local { 'Local' }
+		.redis { 'Redis' }
 	}
 }
 
@@ -77,6 +81,9 @@ pub fn (d &DiscovererRef) instance() Dyn {
 	}
 	if d.base != unsafe { nil } {
 		return Dyn(d.base)
+	}
+	if d.redis != unsafe { nil } {
+		return Dyn(d.redis)
 	}
 	return Dyn(0)
 }
@@ -90,6 +97,9 @@ pub fn (mut d DiscovererRef) init(registry Dyn) {
 	if d.base != unsafe { nil } {
 		d.base.init(registry)
 	}
+	if d.redis != unsafe { nil } {
+		d.redis.init(registry)
+	}
 }
 
 // stop — `discoverer.stop()` из `Registry.stop()`.
@@ -100,6 +110,12 @@ pub fn (mut d DiscovererRef) stop() {
 	}
 	if d.base != unsafe { nil } {
 		d.base.stop()
+	}
+	if d.redis != unsafe { nil } {
+		// `RedisDiscoverer.stop()` закрывает клиент и может бросить ошибку
+		// (`quit()`); в JS `stop()` возвращает промис, и вызывающий его не
+		// ждёт — здесь ошибка так же не меняет состояние ссылки.
+		d.redis.stop() or {}
 	}
 }
 
@@ -187,8 +203,13 @@ pub fn new_discoverer_ref_by_name(name string, opts map[string]Dyn) !DiscovererR
 				local: new_local_discoverer(discoverer_opts_from_map(opts))
 			}
 		}
+		'Redis' {
+			return DiscovererRef{
+				kind:  .redis
+				redis: new_redis_discoverer(redis_discoverer_opts_from_map(opts))
+			}
+		}
 		'Etcd3' { return IError(not_ported_discoverer_error(canonical)) }
-		'Redis' { return IError(not_ported_discoverer_error(canonical)) }
 		else { return IError(invalid_discoverer_error(name)) }
 	}
 }
@@ -226,7 +247,15 @@ pub fn resolve_discoverer_ref(opt Dyn) !DiscovererRef {
 			return new_discoverer_ref_by_name(canonical, map[string]Dyn{})
 		}
 		if s.starts_with('redis://') || s.starts_with('rediss://') {
-			return IError(not_ported_discoverer_error('Redis'))
+			// `new Discoverers.Redis(opt)`: строка превращается в `{ redis: opt }`
+			// (`references/moleculer/src/registry/discoverers/redis.js:48-51`),
+			// остальные опции — по умолчанию.
+			mut opts := map[string]Dyn{}
+			opts['redis'] = Dyn(s)
+			return DiscovererRef{
+				kind:  .redis
+				redis: new_redis_discoverer(redis_discoverer_opts_from_map(opts))
+			}
 		}
 		if s.starts_with('etcd3://') {
 			return IError(not_ported_discoverer_error('Etcd3'))

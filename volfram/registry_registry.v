@@ -488,7 +488,9 @@ pub fn (r &Registry) create_private_action_endpoint(action map[string]Dyn, servi
 }
 
 // has_service — `hasService(fullName, nodeID)`.
-pub fn (r &Registry) has_service(full_name string, node_id string) bool {
+// has_service — `hasService(fullName, nodeID)`; узел не задан — любой
+// (`hasService("test")` в JS передаёт `undefined`, а не пустую строку).
+pub fn (r &Registry) has_service(full_name string, node_id ?string) bool {
 	return r.services.has(full_name, node_id)
 }
 
@@ -912,8 +914,8 @@ fn registry_service_schema(svc &ServiceItem) map[string]Dyn {
 	mut m := map[string]Dyn{}
 	m['name'] = Dyn(svc.name)
 	m['fullName'] = Dyn(svc.full_name)
-	m['version'] = Dyn(svc.version)
-	m['settings'] = Dyn(svc.settings)
+	m['version'] = svc.version_raw
+	m['settings'] = svc.settings_raw
 	m['metadata'] = Dyn(svc.metadata)
 	m['actions'] = Dyn(svc.actions)
 	m['events'] = Dyn(svc.events)

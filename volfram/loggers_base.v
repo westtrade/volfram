@@ -177,6 +177,59 @@ pub fn (b &BaseLogger) get_log_level(mod string) ?string {
 	return none
 }
 
+// get_log_level_dyn — как `get_log_level`, но сохраняет `false` в значении
+// карты уровней: в JS `false` — законное значение, оно выключает модуль и
+// возвращается из `getLogLevel` как есть, а не превращается в `null`
+// (`references/moleculer/src/loggers/base.js:64-83`). `none` — уровня нет.
+pub fn (b &BaseLogger) get_log_level_dyn(mod string) Dyn {
+	m := if mod != '' { mod.to_upper() } else { '' }
+	level := b.opts.level
+	if level is string {
+		return level
+	}
+	if level is map[string]Dyn {
+		mut keys := level.keys()
+		keys.sort()
+		// Точное совпадение берётся только для «истинного» значения:
+		// `if (level[mod]) return level[mod]` — пустая строка и `false`
+		// проваливаются к поиску по шаблону.
+		for key in keys {
+			if key.to_upper() == m {
+				lv := logger_level_value(level[key])
+				if lv is string && lv != '' {
+					return lv
+				}
+				if lv is bool && lv {
+					return lv
+				}
+			}
+		}
+		for key in keys {
+			if key != '**' && logger_match(m, key.to_upper()) {
+				return logger_level_value(level[key])
+			}
+		}
+		for key in keys {
+			if key == '**' {
+				return logger_level_value(level[key])
+			}
+		}
+	}
+	return null_value()
+}
+
+// logger_level_value — значение уровня из карты: строка или `false`;
+// прочее (например, `null`) считается незаданным уровнем.
+fn logger_level_value(v Dyn) Dyn {
+	if v is string {
+		return v
+	}
+	if v is bool {
+		return Dyn(v)
+	}
+	return null_value()
+}
+
 // logger_match — обёртка над `match` из utils.v.
 // Обходит падение `match` на шаблоне «prefix*», когда текст равен prefix:
 // utils.v берёт `text[pattern.len..]` и выходит за границу строки
@@ -211,7 +264,16 @@ pub fn (b &BaseLogger) is_level_enabled(level string, mod string) bool {
 	if level !in logger_levels {
 		return false
 	}
-	configured := b.get_log_level(mod) or { return false }
+	cfg := b.get_log_level_dyn(mod)
+	// `false` — модуль выключен явно (`if (level === false) return false` в
+	// наследниках, `references/moleculer/src/loggers/bunyan.js`).
+	if cfg is bool {
+		return false
+	}
+	if cfg !is string {
+		return false
+	}
+	configured := cfg as string
 	configured_idx := logger_levels.index(configured)
 	if configured_idx < 0 {
 		return false

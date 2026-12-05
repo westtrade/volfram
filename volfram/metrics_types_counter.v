@@ -113,6 +113,7 @@ pub fn (mut c MetricCounter) reset_all(timestamp i64) {
 // Rate-объекты в JS живут внутри элементов, поэтому чистим и карту rate.
 pub fn (mut c MetricCounter) clear() {
 	c.MetricBase.values = map[string]MetricBaseValue{}
+	c.MetricBase.value_order = []string{}
 	c.MetricBase.rates = map[string]MetricRates{}
 	c.changed(Dyn(0.0), map[string]Dyn{}, 0)
 }
@@ -145,11 +146,10 @@ pub fn (mut c MetricCounter) snapshot() []MetricCounterSnapshotValue {
 
 // generate_snapshot — снимок из текущих значений (JS: generateSnapshot()).
 //
-// Порядок в JS задаётся Map (порядок вставки); в V карта неупорядочена,
-// поэтому ключи сортируются — снимок детерминирован.
+// Порядок в JS задаётся `Map` (порядок вставки), поэтому ключи берутся из
+// `ordered_hashes()` — карта V порядок не хранит.
 pub fn (c &MetricCounter) generate_snapshot() []MetricCounterSnapshotValue {
-	mut hashes := c.MetricBase.values.keys()
-	hashes.sort()
+	hashes := c.MetricBase.ordered_hashes()
 	mut out := []MetricCounterSnapshotValue{cap: hashes.len}
 	for hash in hashes {
 		item := c.MetricBase.values[hash]

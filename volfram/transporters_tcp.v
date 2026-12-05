@@ -72,7 +72,7 @@ import os
 // (tcp.js: `gossipPeriod: 2`).
 pub const tcp_default_gossip_period = 2
 
-// tcp_default_max_connections — лимит исходящих соединений
+// tcp_default_max_connections — лимит входящих и исходящих соединений
 // (tcp.js: `maxConnections: 32`).
 pub const tcp_default_max_connections = 32
 
@@ -410,6 +410,7 @@ fn (mut t TcpTransporter) start_tcp_server() ! {
 	t.reader = new_tcp_reader(Dyn(t), TcpReaderOpts{
 		port:            t.options.port
 		max_packet_size: t.options.max_packet_size
+		max_connections: t.options.max_connections
 		host:            t.options.host
 	})
 	t.reader.read_timeout_ms = t.options.read_timeout_ms
@@ -487,6 +488,10 @@ pub fn (mut t TcpTransporter) poll(now_ms i64) int {
 			d := t.udp_server.discovered[t.processed_discoveries]
 			t.processed_discoveries++
 			t.process_discovered_node(d.node_id, d.address, d.port)
+		}
+		if t.processed_discoveries == t.udp_server.discovered.len {
+			t.udp_server.discovered.clear()
+			t.processed_discoveries = 0
 		}
 	}
 
@@ -917,7 +922,26 @@ pub fn (mut t TcpTransporter) nodes_disconnected(node_id string, is_reconnect bo
 // (JS: `this.nodes.processNodeInfo(info)`).
 pub fn (mut t TcpTransporter) process_node_info(info map[string]Dyn) ?&Node {
 	if f := t.tcp_hooks.process_node_info {
-		return f(info)
+		res := f(info)
+		// В JS каталог узлов транспорта — ТОТ ЖЕ объект, что у реестра
+		// (`this.nodes = this.registry.nodes`), поэтому обновление реестра
+		// автоматически видно gossip-таймеру. Здесь каталоги разные, и без
+		// этой синхронизации узел знает соседа, но `sendGossipRequest`
+		// не видит второго узла в списке и никогда не рассылает GOSSIP_REQ.
+		if node := res {
+			id := node.id
+			if t.nodes.has(id) {
+				mut n := t.nodes.get(id) or { return res }
+				n.update(info, false)
+				n.available = true
+			} else {
+				mut n := new_node(id)
+				n.update(info, false)
+				n.available = true
+				t.nodes.add(id, n)
+			}
+		}
+		return res
 	}
 	id := as_string(info['id'])
 	if id == '' {
@@ -1167,6 +1191,14 @@ pub fn (mut t TcpTransporter) send_packet(topic string, data []u8, meta Dyn) ! {
 	}
 	m := as_map(meta)
 	packet := as_packet(m['packet'])
+	// База (`TransporterBase.prepublish` → `publish`) вызывает свой `publish`,
+	// а не TCP-овский: у V нет виртуальных вызовов. Поэтому фильтр
+	// непубликуемых типов из `tcp.js` повторён здесь — иначе в сокет уходили бы
+	// INFO/DISCOVER/HEARTBEAT и `resolve_packet_id` падал бы с
+	// `Unsupported packet type (DISCOVER)!`.
+	if !tcp_publishable_type(packet.typ) {
+		return
+	}
 	packet_id := resolve_packet_id(packet.typ)!
 	t.writer.send(packet.target, packet_id, data) or {
 		t.nodes_disconnected(packet.target, true)
@@ -1188,4 +1220,44 @@ fn tcp_publishable_type(typ string) bool {
 	return typ == packet_type_event || typ == packet_type_ping || typ == packet_type_pong
 		|| typ == packet_type_request || typ == packet_type_response
 		|| typ == packet_gossip_req || typ == packet_gossip_res || typ == packet_gossip_hello
+}
+
+// wire_registry_hooks — связать транспорт с реестром брокера
+// (JS: `this.registry = broker.registry; this.nodes = this.registry.nodes`
+// в `TcpTransporter.init`).
+//
+// Зачем: в JS каталог узлов у транспорта и реестра — ОДИН объект, поэтому
+// обработка GOSSIP_RES автоматически наполняет реестр сервисами соседей.
+// В V каталоги разные, и без этих швов узел видит соседа по HELLO, но не
+// узнаёт ни его INFO, ни его сервисов.
+pub fn (mut t TcpTransporter) wire_registry_hooks(r &BrokerRegistry) {
+	t.tcp_hooks = TcpTransporterHooks{
+		get_local_node_info:      fn [r] () map[string]Dyn {
+			mut rr := r
+			return rr.get_local_node_info()
+		}
+		get_node_info:            fn [r] (node_id string) ?map[string]Dyn {
+			mut rr := r
+			return rr.get_node_info(node_id)
+		}
+		process_node_info:        fn [r] (info map[string]Dyn) ?&Node {
+			mut rr := r
+			rr.process_node_info(info) or { return none }
+			sender := as_string(info['sender'] or { Dyn('') })
+			return rr.get_node(sender)
+		}
+		node_disconnected:        fn [r] (node_id string, is_reconnect bool) {
+			mut rr := r
+			rr.disconnect_node(node_id, is_reconnect)
+		}
+		regenerate_local_raw_info: fn [r] (full bool) {
+			mut rr := r
+			rr.regenerate_local_raw_info(full, false)
+		}
+		cpu_usage:                fn [r] () f64 {
+			_ = r
+			// TODO(port): `broker.getCpuUsage()` в порте не реализован.
+			return 0.0
+		}
+	}
 }

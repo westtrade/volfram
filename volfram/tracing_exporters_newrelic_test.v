@@ -49,6 +49,7 @@ fn nr_as_map(d Dyn) map[string]Dyn {
 	return map[string]Dyn{}
 }
 
+// case: unit/tracing/exporters/newrelic.spec.js#01-should-create-with-default-options
 fn test_newrelic_defaults() {
 	e := new_newrelic_test_exporter(none)
 	assert as_string(e.BaseTraceExporter.opts['baseURL'] or { Dyn('') }) == 'https://trace-api.newrelic.com'
@@ -182,4 +183,24 @@ fn test_newrelic_payload_without_service() {
 	assert is_null(le['serviceName'] or { Dyn('') })
 	tags := nr_as_map(p['tags'] or { Dyn('') })
 	assert is_null(tags['service'] or { Dyn('') })
+}
+
+// case: unit/tracing/exporters/newrelic.spec.js#02-should-create-with-custom-options
+fn test_newrelic_custom_options() {
+	e := new_newrelic_test_exporter({
+		'baseURL':        Dyn('https://trace-api.newrelic.com')
+		'interval':       Dyn(10)
+		'insertKey':      Dyn('mock-newrelic-insert-key')
+		'payloadOptions': Dyn(map[string]Dyn{'debug': Dyn(true)})
+		'defaultTags':    Dyn(map[string]Dyn{'a': Dyn(5)})
+	})
+	assert as_string(e.BaseTraceExporter.opts['baseURL'] or { Dyn('') }) == 'https://trace-api.newrelic.com'
+	assert as_int(e.BaseTraceExporter.opts['interval'] or { Dyn(0) }) == 10
+	assert as_string(e.BaseTraceExporter.opts['insertKey'] or { Dyn('') }) == 'mock-newrelic-insert-key'
+	payload := nr_as_map(e.BaseTraceExporter.opts['payloadOptions'] or { Dyn('') })
+	assert as_bool(payload['debug'] or { Dyn(false) })
+	assert !as_bool(payload['shared'] or { Dyn(true) })
+	assert as_int(nr_as_map(e.BaseTraceExporter.opts['defaultTags'] or { Dyn('') })['a'] or {
+		Dyn(0)
+	}) == 5
 }

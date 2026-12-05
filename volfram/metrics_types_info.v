@@ -108,6 +108,7 @@ pub fn (mut i MetricInfo) set(value Dyn, labels map[string]Dyn, timestamp i64) M
 		timestamp: ts
 	}
 	i.values[hash] = item
+	i.note_value(hash)
 	i.changed(value, labels, ts)
 	return item
 }
@@ -138,6 +139,7 @@ pub fn (mut i MetricInfo) reset_all(timestamp i64) {
 // clear — удалить все наборы меток (JS: BaseMetric.clear()).
 pub fn (mut i MetricInfo) clear() {
 	i.values = map[string]MetricInfoValue{}
+	i.MetricBase.value_order = []string{}
 	i.changed(metric_info_null(), map[string]Dyn{}, 0)
 }
 
@@ -173,11 +175,10 @@ pub fn (mut i MetricInfo) snapshot() []MetricInfoSnapshotValue {
 
 // generate_snapshot — снимок из текущих значений (JS: generateSnapshot()).
 //
-// Порядок в JS задаётся Map (порядок вставки); в V карта неупорядочена,
-// поэтому ключи сортируются — снимок детерминирован.
+// Порядок в JS задаётся `Map` (порядок вставки), поэтому ключи берутся из
+// `ordered_hashes()` — карта V порядок не хранит.
 pub fn (i &MetricInfo) generate_snapshot() []MetricInfoSnapshotValue {
-	mut hashes := i.values.keys()
-	hashes.sort()
+	hashes := ordered_keys(i.MetricBase.value_order, i.values.keys())
 	mut out := []MetricInfoSnapshotValue{cap: hashes.len}
 	for hash in hashes {
 		item := i.values[hash]

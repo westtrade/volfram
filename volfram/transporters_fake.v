@@ -229,6 +229,10 @@ fn (mut d FakeDriver) send(topic string, data []u8, meta Dyn) ! {
 	d.t.bus.emit(topic, data)
 }
 
+fn (mut d FakeDriver) publish(packet Packet) ! {
+	d.t.publish(packet)!
+}
+
 // TransporterFake — fake-транспорт (порт `class FakeTransporter`).
 @[heap]
 pub struct TransporterFake {

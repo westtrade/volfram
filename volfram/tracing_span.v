@@ -139,6 +139,10 @@ pub mut:
 	has_error   bool // JS: error != null
 	error_is_flag bool // JS: error === true (setError(null))
 	error_message string // JS: error.message
+	// error_obj — сама ошибка, когда `setError` получил объект: экспортёры
+	// разбирают её поля (`error.code`, `error.data.a`, …) через
+	// `flattenTags` (`references/moleculer/src/tracing/exporters/zipkin.js:196-203`).
+	error_obj ?MoleculerError
 	logs        []SpanLog
 	tags        map[string]Dyn
 }
@@ -292,6 +296,17 @@ pub fn (mut s Span) set_error(message string) &Span {
 	} else {
 		s.error_message = message
 	}
+	return s
+}
+
+// set_error_obj — пометить спан ошибочным объектом ошибки (JS:
+// `setError(err)`, где `err` — `Error`). В отличие от `set_error`, ошибка
+// сохраняется целиком: экспортёры переносят её поля в теги.
+pub fn (mut s Span) set_error_obj(err MoleculerError) &Span {
+	s.has_error = true
+	s.error_is_flag = false
+	s.error_message = err.message
+	s.error_obj = err
 	return s
 }
 

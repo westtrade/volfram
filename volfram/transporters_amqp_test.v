@@ -17,6 +17,7 @@ fn (t AmqpTr6Transit) ref_node_id() string {
 	return t.node
 }
 
+// case: unit/transporters/amqp.spec.js#01-check-constructor-with-string-param
 fn test_amqp_defaults_from_string_url() {
 	t := new_transporter_amqp(Dyn('amqp://localhost'))
 	// JS: string opts → { url: ["amqp://localhost"] }.
@@ -35,6 +36,7 @@ fn test_amqp_defaults_from_string_url() {
 	assert t.prefix == ''
 }
 
+// case: unit/transporters/amqp.spec.js#02-check-constructor-with-options
 fn test_amqp_options_from_map() {
 	t := new_transporter_amqp(Dyn(map[string]Dyn{
 		'url':                  Dyn('amqp://a;amqp://b')

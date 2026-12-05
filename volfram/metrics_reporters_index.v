@@ -281,9 +281,10 @@ pub fn new_reporter_by_name(name string, opts ?map[string]Dyn) !AnyValue {
 			return any_value(Dyn(new_event_reporter(event_reporter_options(options))))
 		}
 		'Datadog' {
-			r := new_datadog_reporter(datadog_reporter_options(options)) or {
-				return IError(invalid_reporter_error(name))
-			}
+			// Конструктор бросает свою ошибку (например «Datadog API key is
+			// missing»), и в JS она уходит наружу как есть. Подменять её на
+			// `Invalid metric reporter type` нельзя: теряется причина.
+			r := new_datadog_reporter(datadog_reporter_options(options))!
 			return any_value(Dyn(r))
 		}
 		'Prometheus' {

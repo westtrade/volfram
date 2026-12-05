@@ -147,13 +147,16 @@ pub fn (mut b UdpBroadcaster) log_debug(msg string) {
 }
 
 fn (mut b UdpBroadcaster) emit_message(node_id string, address string, port int) {
-	b.discovered << UdpDiscoveredNode{
-		node_id: node_id
-		address: address
-		port:    port
-	}
 	for listener in b.listeners {
 		listener.on_message(node_id, address, port)
+	}
+	if b.listeners.len == 0 {
+		// Нет слушателя — сохраняем находку для явного poll.
+		b.discovered << UdpDiscoveredNode{
+			node_id: node_id
+			address: address
+			port:    port
+		}
 	}
 }
 

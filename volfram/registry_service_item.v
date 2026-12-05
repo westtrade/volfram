@@ -28,20 +28,29 @@ pub mut:
 	local     bool
 	actions   map[string]Dyn
 	events    map[string]Dyn
+	// version_raw / settings_raw — исходные значения полей.
+	// В JS `ServiceItem.version = service.version` и `settings = service.settings`
+	// без приведения: версия бывает числом (`{version: 2}` → `2`), а настройки —
+	// `undefined`, если сервис их не задал. `version string` и пустая карта
+	// такое не выражают, а `list()`/`getLocalNodeServices()` отдают поля как есть.
+	version_raw  Dyn
+	settings_raw Dyn
 }
 
 // new_service_item — конструктор ServiceItem(node, service, local).
 pub fn new_service_item(node &Node, service map[string]Dyn, local bool) &ServiceItem {
 	mut item := &ServiceItem{
-		node:      node
-		name:      str_field(service, 'name')
-		full_name: str_field(service, 'fullName')
-		version:   str_field(service, 'version')
-		settings:  map_field(service, 'settings')
-		metadata:  map_field(service, 'metadata')
-		local:     local
-		actions:   map[string]Dyn{}
-		events:    map[string]Dyn{}
+		node:         node
+		name:         str_field(service, 'name')
+		full_name:    str_field(service, 'fullName')
+		version:      str_field(service, 'version')
+		settings:     map_field(service, 'settings')
+		metadata:     map_field(service, 'metadata')
+		local:        local
+		actions:      map[string]Dyn{}
+		events:       map[string]Dyn{}
+		version_raw:  service['version'] or { Dyn(Undef{}) }
+		settings_raw: service['settings'] or { Dyn(Undef{}) }
 	}
 	// В JS `fullName` всегда заполняет Service; при сборке из INFO-пакета
 	// (или в тестах) поля может не быть — тогда повторяем правило Service.
@@ -115,6 +124,8 @@ pub fn (mut s ServiceItem) update(svc map[string]Dyn) {
 	s.version = str_field(svc, 'version')
 	s.settings = map_field(svc, 'settings')
 	s.metadata = map_field(svc, 'metadata')
+	s.version_raw = svc['version'] or { Dyn(Undef{}) }
+	s.settings_raw = svc['settings'] or { Dyn(Undef{}) }
 }
 
 // add_action — регистрирует действие по его имени.

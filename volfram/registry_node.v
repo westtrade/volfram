@@ -53,6 +53,12 @@ pub mut:
 	cpu_seq             int
 	seq                 int
 	offline_since       int // 0 — узел не был offline
+	// Порт в JS у узла из конструктора — `null`, а у узла, добавленного
+	// плоским объектом без поля (`registry.nodes.add({ id: "node-2" })`), —
+	// `undefined` (`references/moleculer/src/registry/node.js:44`). `int` не
+	// умеет ни того, ни другого, поэтому «не задано» — это 0 плюс этот флаг:
+	// он решает, что уйдёт на провод — `null` или отсутствие ключа.
+	port_undefined      bool
 }
 
 // new_node — конструктор Node(id). В JS конструктор сразу выставляет
@@ -95,10 +101,12 @@ pub fn (mut n Node) update(payload map[string]Dyn, is_reconnected bool) bool {
 	n.raw_info = payload.clone()
 
 	new_seq := if node_int(payload, 'seq') == 0 { 1 } else { node_int(payload, 'seq') }
-	// В JS `payload.instanceID !== this.instanceID`: если поля в пакете нет,
-	// `undefined !== null` — тоже изменение, поэтому отсутствие ключа считаем сменой.
+	// В JS `payload.instanceID !== this.instanceID`. Пустое значение узла — это
+	// `undefined`/`null`, поэтому отсутствие ключа в пакете смена ТОЛЬКО если у
+	// узла instanceID уже был: `undefined !== "x"` — смена, `undefined !==
+	// undefined` — нет (иначе пакет без instanceID всегда считался бы сменой).
 	payload_instance := node_optional_str(payload, 'instanceID')
-	instance_changed := payload_instance == none || (payload_instance or { '' }) != n.instance_id
+	instance_changed := (payload_instance or { '' }) != n.instance_id
 	if new_seq > n.seq || is_reconnected || instance_changed {
 		n.instance_id = payload_instance or { '' }
 		n.seq = new_seq

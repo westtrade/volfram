@@ -46,6 +46,7 @@ fn udp_test_broadcaster(udp_port int, tcp_port int, node_id string) &UdpBroadcas
 	return new_udp_broadcaster(opts)
 }
 
+// case: unit/transporters/tcp/udp-broadcaster.spec.js#01-check-constructor
 fn test_udp_defaults() {
 	opts := new_udp_broadcaster_opts()
 	assert opts.udp_discovery
@@ -89,12 +90,16 @@ fn test_udp_on_message_ok() {
 	b.opts.namespace = 'MOL'
 
 	b.on_message('MOL|node-x|1234'.bytes(), '10.0.0.1')
-	assert b.discovered.len == 1
-	assert b.discovered[0].node_id == 'node-x'
-	assert b.discovered[0].address == '10.0.0.1'
-	assert b.discovered[0].port == 1234
+	assert b.discovered.len == 0
 	assert l.nodes.len == 1
 	assert l.nodes[0].node_id == 'node-x'
+	assert l.nodes[0].address == '10.0.0.1'
+	assert l.nodes[0].port == 1234
+
+	// Обработанная находка удалена, но повторное объявление снова доставляется.
+	b.on_message('MOL|node-x|1234'.bytes(), '10.0.0.1')
+	assert b.discovered.len == 0
+	assert l.nodes.len == 2
 }
 
 fn test_udp_on_message_foreign_namespace_ignored() {
@@ -213,6 +218,7 @@ fn test_udp_address_lists_do_not_panic() {
 	_ = b.get_interface_addresses()
 }
 
+// case: unit/transporters/tcp/udp-broadcaster.spec.js#04-should-not-reject-bind-when-server-throws-error
 fn test_udp_bind_error_is_logged() {
 	mut opts := new_udp_broadcaster_opts()
 	opts.udp_multicast = ''
@@ -261,7 +267,7 @@ fn test_udp_discover_roundtrip_between_two_nodes() {
 	assert listener.nodes[0].node_id == 'node-a'
 	assert listener.nodes[0].address == '127.0.0.1'
 	assert listener.nodes[0].port == 7001
-	assert b.discovered.len == 1
+	assert b.discovered.len == 0
 
 	// Обратное направление: b → a.
 	b.opts.udp_port = p1
@@ -292,5 +298,55 @@ fn test_udp_foreign_namespace_over_network_ignored() {
 	assert b.discovered.len == 0
 	assert b.debugs.filter(it.contains('UDP message received from')).len == 1
 	a.close()
+	b.close()
+}
+
+// case: unit/transporters/tcp/udp-broadcaster.spec.js#02-should-bind-udp-with-broadcast
+fn test_udp_bind_creates_broadcast_server() {
+	mut opts := new_udp_broadcaster_opts()
+	opts.udp_multicast = '' // JS: udpMulticast: null — режим broadcast
+	opts.udp_broadcast = Dyn('127.0.0.1')
+	opts.udp_bind_address = '127.0.0.1'
+	opts.udp_port = udp_test_free_port()!
+	mut b := new_udp_broadcaster(opts)
+	b.bind()!
+	// JS: один сокет, `setBroadcast(true)`, destinations из udpBroadcast.
+	assert b.servers.len == 1
+	assert b.servers[0].destinations == ['127.0.0.1']
+	assert b.discover_timer
+	assert b.infos.filter(it.contains('UDP Broadcast Server is listening on')).len == 1
+	b.close()
+}
+
+// case: unit/transporters/tcp/udp-broadcaster.spec.js#03-should-bind-udp-with-multicast
+fn test_udp_bind_creates_multicast_server() {
+	mut opts := new_udp_broadcaster_opts()
+	opts.udp_multicast = '239.0.0.1'
+	opts.udp_multicast_ttl = 2
+	opts.udp_broadcast = Dyn(false)
+	opts.udp_bind_address = '127.0.0.1'
+	opts.udp_port = udp_test_free_port()!
+	mut b := new_udp_broadcaster(opts)
+	b.bind()!
+	// JS: `addMembership(multicast, host)`, `setMulticastTTL(2)`,
+	// destinations = [multicast].
+	assert b.servers.len == 1
+	assert b.servers[0].destinations == ['239.0.0.1']
+	assert b.infos.filter(it.contains('UDP Multicast Server is listening on')).len == 1
+	b.close()
+}
+
+// case: unit/transporters/tcp/udp-broadcaster.spec.js#10-should-not-discovering
+fn test_udp_bind_without_multicast_and_broadcast_starts_only_timer() {
+	mut opts := new_udp_broadcaster_opts()
+	opts.udp_multicast = ''
+	opts.udp_broadcast = Dyn(false)
+	opts.udp_bind_address = '192.168.0.100'
+	opts.udp_port = udp_test_free_port()!
+	mut b := new_udp_broadcaster(opts)
+	b.bind()!
+	// JS: `startServer` не вызывается, `startDiscovering` — вызывается.
+	assert b.servers.len == 0
+	assert b.discover_timer
 	b.close()
 }

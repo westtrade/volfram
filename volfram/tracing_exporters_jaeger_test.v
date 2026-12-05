@@ -49,6 +49,7 @@ fn jaeger_as_map(d Dyn) map[string]Dyn {
 	return map[string]Dyn{}
 }
 
+// case: unit/tracing/exporters/jaeger.spec.js#01-should-create-with-default-options
 fn test_jaeger_defaults() {
 	e := new_jaeger_test_exporter(none)
 	assert as_string(e.BaseTraceExporter.opts['host'] or { Dyn('') }) == '127.0.0.1'
@@ -213,4 +214,27 @@ fn test_jaeger_payload_json() {
 	j := e.jaeger_payload_json()
 	assert j.contains('"math.add"')
 	assert j.contains('"spanID"')
+}
+
+// case: unit/tracing/exporters/jaeger.spec.js#02-should-create-with-custom-options
+fn test_jaeger_custom_options() {
+	e := new_jaeger_test_exporter({
+		'endpoint':      Dyn('http://jaeger:9411')
+		'sampler':       Dyn(map[string]Dyn{
+			'type':    Dyn('Const')
+			'options': Dyn(map[string]Dyn{'a': Dyn(5)})
+		})
+		'tracerOptions': Dyn(map[string]Dyn{'b': Dyn(10)})
+		'defaultTags':   Dyn(map[string]Dyn{'c': Dyn(15)})
+	})
+	assert as_string(e.BaseTraceExporter.opts['endpoint'] or { Dyn('') }) == 'http://jaeger:9411'
+	sampler := jaeger_as_map(e.BaseTraceExporter.opts['sampler'] or { Dyn('') })
+	assert as_string(sampler['type'] or { Dyn('') }) == 'Const'
+	assert as_int(jaeger_as_map(sampler['options'] or { Dyn('') })['a'] or { Dyn(0) }) == 5
+	assert as_int(jaeger_as_map(e.BaseTraceExporter.opts['tracerOptions'] or { Dyn('') })['b'] or {
+		Dyn(0)
+	}) == 10
+	assert as_int(jaeger_as_map(e.BaseTraceExporter.opts['defaultTags'] or { Dyn('') })['c'] or {
+		Dyn(0)
+	}) == 15
 }

@@ -299,3 +299,31 @@ fn test_histogram_to_object_and_set_any() {
 	assert obj['values'] is []MetricHistogramSnapshotValue
 	assert h.create_bucket_values().len == 6
 }
+
+fn test_histogram_observe_order_reset_clear_and_direct_values() {
+	mut opts := hist_test_opts()
+	opts.label_names = ['key']
+	mut h := new_metric_histogram(opts)
+	labels_a := map[string]Dyn{'key': Dyn('a')}
+	labels_b := map[string]Dyn{'key': Dyn('b')}
+	hash_a := h.hashing_labels(labels_a)
+	hash_b := h.hashing_labels(labels_b)
+
+	h.observe(1.0, labels_b, 1000)
+	h.observe(2.0, labels_a, 1000)
+	h.observe(3.0, labels_b, 2000)
+	assert h.MetricBase.value_order == [hash_b, hash_a]
+	h.reset(labels_b, 3000)
+	assert h.MetricBase.value_order == [hash_b, hash_a]
+
+	h.values['replay-z'] = MetricHistogramValue{count: 1}
+	h.values['replay-a'] = MetricHistogramValue{count: 1}
+	snapshot := h.generate_snapshot()
+	assert snapshot.map(it.key) == [hash_b, hash_a, 'replay-a', 'replay-z']
+
+	h.clear()
+	h.observe(4.0, labels_a, 4000)
+	assert h.MetricBase.value_order == [hash_a]
+	assert h.values.len == 1
+	assert h.values[hash_a].count == 1
+}

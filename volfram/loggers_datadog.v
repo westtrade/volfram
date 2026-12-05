@@ -166,12 +166,25 @@ pub fn (l &DatadogLogger) make_row(bindings map[string]Dyn, level string, args [
 
 // get_tags — `ddtags` (JS: `getTags(row)`).
 pub fn (l &DatadogLogger) get_tags(row DatadogLogRow) string {
-	mut tags := 'env:${l.opts.env},nodeID:${as_string(row.bindings['nodeID'])},namespace:${as_string(row.bindings['ns'])}'
-	svc := as_string(row.bindings['svc'])
-	if svc != '' {
+	// Шаблонные строки JS печатают `undefined` для отсутствующей привязки
+	// (`references/moleculer/src/loggers/datadog.js:getTags`), поэтому пустая
+	// строка порта здесь неверна.
+	mut tags := 'env:${l.opts.env},nodeID:${dd_binding(row.bindings, 'nodeID')},namespace:${dd_binding(row.bindings, 'ns')}'
+	svc := dd_binding(row.bindings, 'svc')
+	if svc != '' && svc != 'undefined' {
 		tags += ',service:${svc}'
 	}
 	return tags
+}
+
+// dd_binding — значение привязки в виде `String(x)` из JS: отсутствующий ключ
+// и `null` дают `undefined`.
+fn dd_binding(b map[string]Dyn, key string) string {
+	v := b[key] or { return 'undefined' }
+	if v is Undef || is_null(v) {
+		return 'undefined'
+	}
+	return as_string(v)
 }
 
 // render_row — JSON-объект записи Datadog (JS: элемент `data` в `flush`).

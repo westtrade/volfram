@@ -1,5 +1,7 @@
 module volfram
 
+import math
+
 // Тесты `volfram/metrics_types_base.v` (порт src/metrics/types/base.js).
 
 fn base_test_opts() MetricBaseOptions {
@@ -223,4 +225,114 @@ fn test_metric_base_to_object() {
 	assert as_string_list(obj['labelNames'] or { Dyn(0) }) == ['action', 'node']
 	assert as_string(obj['unit'] or { Dyn('') }) == unit_request
 	assert as_int(obj['values'] or { Dyn(0) }) == 0
+}
+
+fn test_ordered_keys_deduplicates_and_sorts_leftovers() {
+	assert ordered_keys(['b', 'a', 'b', 'missing', 'a'], ['left-z', 'b', 'left-a', 'a',
+		'b']) == ['b', 'a', 'left-a', 'left-z']
+}
+
+fn test_metric_base_order_index_reset_clear_and_direct_keys() {
+	mut b := new_metric_base(base_test_opts())
+	labels_a := map[string]Dyn{'action': Dyn('a')}
+	labels_b := map[string]Dyn{'action': Dyn('b')}
+	hash_a := b.hashing_labels(labels_a)
+	hash_b := b.hashing_labels(labels_b)
+
+	b.set_value(1.0, labels_b, 1000)
+	b.set_value(2.0, labels_a, 1000)
+	b.set_value(3.0, labels_b, 2000)
+	assert b.value_order == [hash_b, hash_a]
+	b.reset(labels_b, 3000)
+	assert b.value_order == [hash_b, hash_a]
+
+	b.values['replay-z'] = MetricBaseValue{value: 9.0}
+	b.values['replay-a'] = MetricBaseValue{value: 8.0}
+	assert b.ordered_hashes() == [hash_b, hash_a, 'replay-a', 'replay-z']
+
+	// Старые clear() подтипов очищают карту и срез, но не знают об индексе.
+	b.values = map[string]MetricBaseValue{}
+	b.value_order = []string{}
+	b.set_value(4.0, labels_b, 4000)
+	assert b.value_order == [hash_b]
+	b.clear()
+	b.set_value(5.0, labels_a, 5000)
+	assert b.value_order == [hash_a]
+
+	// Восстановленный порядок с дубликатами индексируется один раз и не растёт.
+	b.value_order = [hash_a, hash_a]
+	b.value_order_set = map[string]bool{}
+	b.value_order_scanned = 0
+	b.note_value(hash_b)
+	b.note_value(hash_b)
+	assert b.value_order == [hash_a, hash_a, hash_b]
+	assert b.value_order_scanned == 3
+}
+
+fn test_metric_base_raw_gauge_typed_map_and_array_semantics() {
+	mut b := new_metric_base(MetricBaseOptions{name: 'raw'})
+	labels := map[string]Dyn{}
+
+	b.set_value_any(Dyn(true), labels, 1000)
+	changed_type := b.set_value_any(Dyn('true'), labels, 2000)
+	assert changed_type.timestamp == 2000
+
+	original := map[string]Dyn{
+		'flag':  Dyn(true)
+		'items': Dyn([Dyn(1), Dyn('2')])
+	}
+	b.set_value_any(Dyn(original), labels, 3000)
+	equivalent := map[string]Dyn{
+		'items': Dyn([Dyn(1), Dyn('2')])
+		'flag':  Dyn(true)
+	}
+	assert metric_raw_equal(Dyn(original), Dyn(equivalent))
+	changed_nested := map[string]Dyn{
+		'flag':  Dyn('true')
+		'items': Dyn([Dyn(1), Dyn('2')])
+	}
+	assert !metric_raw_equal(Dyn(original), Dyn(changed_nested))
+	unchanged := b.set_value_any(Dyn(equivalent), labels, 4000)
+	assert unchanged.timestamp == 3000
+	assert metric_raw_equal(Dyn(original['flag'] or { Dyn(false) }), Dyn(true))
+	assert !metric_raw_equal(Dyn(true), Dyn('true'))
+	nested_type_change := b.set_value_any(Dyn(changed_nested), labels, 5000)
+	assert nested_type_change.timestamp == 5000
+
+	b.set_value_any(Dyn([1, 2]), labels, 6000)
+	unchanged_array := b.set_value_any(Dyn([1, 2]), labels, 7000)
+	assert unchanged_array.timestamp == 6000
+	changed_array := b.set_value_any(Dyn([1, 3]), labels, 8000)
+	assert changed_array.timestamp == 8000
+}
+
+fn test_metric_base_numeric_update_clears_raw_value() {
+	mut b := new_metric_base(MetricBaseOptions{name: 'raw'})
+	labels := map[string]Dyn{}
+	b.set_value_any(Dyn('secret'), labels, 1000)
+	numeric := b.set_value_any(Dyn(0), labels, 2000)
+	assert numeric.timestamp == 2000
+	assert !numeric.has_raw
+	assert !b.snapshot()[0].has_raw
+
+	b.set_value_any(Dyn('again'), labels, 3000)
+	numeric_nonzero := b.set_value_any(Dyn(7), labels, 4000)
+	assert numeric_nonzero.value == 7.0
+	assert !numeric_nonzero.has_raw
+
+	b.set_value_any(Dyn('reset'), labels, 5000)
+	b.reset(labels, 6000)
+	assert !b.values[''].has_raw
+	b.set_value_any(Dyn('reset-all'), labels, 7000)
+	b.reset_all(8000)
+	assert !b.values[''].has_raw
+}
+
+fn test_metric_base_raw_gauge_nan_always_changes() {
+	mut b := new_metric_base(MetricBaseOptions{name: 'nan'})
+	labels := map[string]Dyn{}
+	b.set_value_any(Dyn(math.nan()), labels, 1000)
+	item := b.set_value_any(Dyn(math.nan()), labels, 2000)
+	assert item.timestamp == 2000
+	assert math.is_nan(item.value)
 }

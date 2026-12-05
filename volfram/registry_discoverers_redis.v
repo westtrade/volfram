@@ -120,6 +120,9 @@ pub mut:
 	scan_length int = 100
 	// monitor — включить monitor-режим клиента (JS `monitor`).
 	monitor bool
+	// redis — адрес сервера (JS `opts.redis`), его получает клиент:
+	// `new Redis(this.opts.redis)` (`references/moleculer/src/registry/discoverers/redis.js:118`).
+	redis string
 }
 
 // RedisDiscoverer — redis-обнаружитель (JS `class RedisDiscoverer extends BaseDiscoverer`).
@@ -160,9 +163,26 @@ pub mut:
 	events []DiscovererErrorEvent
 }
 
+// redis_discoverer_opts_from_map — `opts` конфига → `RedisDiscovererOpts`.
+//
+// В JS опции уходят в конструктор как есть (`_.defaultsDeep(this.opts, {...})`,
+// `references/moleculer/src/registry/discoverers/redis.js:48-70`), в V структура
+// типизирована, поэтому читаются известные ключи.
+pub fn redis_discoverer_opts_from_map(m map[string]Dyn) RedisDiscovererOpts {
+	mut o := RedisDiscovererOpts{}
+	o.discoverer = discoverer_opts_from_map(m)
+	o.serializer = as_string(m['serializer'] or { Dyn('JSON') })
+	o.full_check = as_int(m['fullCheck'] or { Dyn(10) })
+	o.scan_length = as_int(m['scanLength'] or { Dyn(100) })
+	o.monitor = as_bool(m['monitor'] or { Dyn(false) })
+	o.redis = as_string(m['redis'] or { Dyn('') })
+	return o
+}
+
 // new_redis_discoverer — `new RedisDiscoverer(opts)`.
 pub fn new_redis_discoverer(opts RedisDiscovererOpts) &RedisDiscoverer {
-	full_check := if opts.full_check > 0 { opts.full_check } else { 10 }
+	// `_.defaultsDeep` сохраняет явный 0: fullCheck: 0 отключает полный обход.
+	full_check := opts.full_check
 	start_idx := if full_check > 1 { rand.intn(full_check - 1) or { 0 } } else { 0 }
 	mut d := &RedisDiscoverer{
 		DiscovererBase: new_discoverer_base(opts.discoverer)
@@ -170,8 +190,9 @@ pub fn new_redis_discoverer(opts RedisDiscovererOpts) &RedisDiscoverer {
 			discoverer:  opts.discoverer
 			serializer:  if opts.serializer == '' { 'JSON' } else { opts.serializer }
 			full_check:  full_check
-			scan_length: if opts.scan_length > 0 { opts.scan_length } else { 100 }
+			scan_length: opts.scan_length
 			monitor:     opts.monitor
+			redis:       opts.redis
 		}
 		serializer:    default_port_serializer()
 		idx:           start_idx

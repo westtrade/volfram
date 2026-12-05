@@ -99,7 +99,11 @@ pub fn new_base_trace_exporter(opts ?map[string]Dyn) BaseTraceExporter {
 pub fn (mut e BaseTraceExporter) init(tracer TraceExporterTracer) {
 	e.tracer = tracer
 	e.broker = tracer.broker_ref()
-	e.logger = e.opts['logger'] or { tracer.logger_ref() }
+	// JS: `this.logger = this.opts.logger || this.tracer.logger` — `null` в
+	// опциях считается отсутствующим, и логгер берётся у трейсера
+	// (у console-экспортёра в опциях ровно `logger: null`).
+	lg := e.opts['logger'] or { null_value() }
+	e.logger = if is_null(lg) { tracer.logger_ref() } else { lg }
 }
 
 // stop — остановить экспортёр. В JS — пустой метод, здесь абстрактный:
@@ -218,12 +222,17 @@ pub fn (e &BaseTraceExporter) safety_tags() bool {
 }
 
 // error_fields — поля ошибки из `tracer.opts.errorFields`.
-// Пустой список, если трейсер ещё не инициализировал экспортёр.
+//
+// Если трейсер не подключён (экспортёр собран напрямую, как в проигрывателе),
+// берётся дефолт трейсера: эталон читает `this.tracer.opts.errorFields`, а
+// `errorFields` заполняется `defaultsDeep` ещё в опциях трейсера
+// (`references/moleculer/src/tracing/tracer.js:63`). Пустой список выбрасывал
+// `error` из события целиком.
 fn (e &BaseTraceExporter) error_fields() []string {
 	if t := e.tracer {
 		return t.error_fields()
 	}
-	return []string{}
+	return tracer_default_error_fields
 }
 
 // ---- хелперы ----

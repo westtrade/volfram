@@ -232,10 +232,13 @@ pub fn (c &ServiceCatalog) get_local_node_services() []map[string]Dyn {
 		}
 		mut item := map[string]Dyn{}
 		item['name'] = Dyn(svc.name)
-		item['version'] = Dyn(svc.version)
+		item['version'] = svc.version_raw
 		item['fullName'] = Dyn(svc.full_name)
-		item['settings'] = Dyn(svc.settings)
+		item['settings'] = svc.settings_raw
 		item['metadata'] = Dyn(svc.metadata)
+		// `dependencies` в JS отдаётся как есть (`service.dependencies`), а
+		// ServiceItem порта их не собирает — значит `undefined`.
+		item['dependencies'] = Dyn(Undef{})
 		item['actions'] = Dyn(service_catalog_actions(svc))
 		item['events'] = Dyn(service_catalog_all_events(svc))
 		res << item
@@ -314,9 +317,9 @@ fn (mut c ServiceCatalog) remove_from_groups(full_name string) {
 fn service_catalog_snapshot(svc &ServiceItem, opts ServiceCatalogListOptions) map[string]Dyn {
 	mut item := map[string]Dyn{}
 	item['name'] = Dyn(svc.name)
-	item['version'] = Dyn(svc.version)
+	item['version'] = svc.version_raw
 	item['fullName'] = Dyn(svc.full_name)
-	item['settings'] = Dyn(svc.settings)
+	item['settings'] = svc.settings_raw
 	item['metadata'] = Dyn(svc.metadata)
 	item['local'] = Dyn(svc.local)
 	item['available'] = Dyn(svc.node != unsafe { nil } && svc.node.available)

@@ -338,6 +338,11 @@ pub fn (mut t TransporterBase) unsubscribe_from_balanced_commands() ! {
 }
 
 // publish — опубликовать пакет по его типу и адресату (JS: `publish(packet)`).
+//
+// Это базовая реализация: сериализовать и отдать драйверу. Конкретный
+// транспорт может переопределить её (TCP отбрасывает INFO/DISCOVER/HEARTBEAT),
+// но `prepublish` базы зовёт именно базу — у V нет виртуальных вызовов, поэтому
+// фильтрация непубликуемых типов продублирована в `TcpTransporter.send_packet`.
 pub fn (mut t TransporterBase) publish(packet Packet) ! {
 	topic := t.get_topic_name(packet.typ, packet.target)
 	mut p := packet

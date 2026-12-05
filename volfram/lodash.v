@@ -37,15 +37,57 @@ pub fn compact(arr []Dyn) []Dyn {
 }
 
 // omit — карта без перечисленных ключей.
+//
+// Ключ с точками — это ПУТЬ, а не имя ключа: `auth.pass` убирает вложенное
+// поле. Так ведёт себя lodash `_.omit`, а MoleculerJS полагается на это в
+// `$secureSettings` (`_.omit(settings, ["auth.pass", "$secureSettings"])`).
 pub fn omit(m map[string]Dyn, keys []string) map[string]Dyn {
 	mut out := map[string]Dyn{}
 	for k, v in m {
-		if k in keys {
+		out[k] = clone_deep(v)
+	}
+	for key in keys {
+		parts := key.split('.')
+		if parts.len == 1 {
+			out.delete(key)
 			continue
 		}
-		out[k] = v
+		out = omit_path(out, parts)
 	}
 	return out
+}
+
+// omit_path — карта без значения по пути.
+//
+// Новая карта вместо мутации клона: `clone()` у карты поверхностный, и V
+// запрещает писать в слот, пришедший из неизменяемого значения
+// (`out aliases mutable data from an immutable value`).
+fn omit_path(m map[string]Dyn, parts []string) map[string]Dyn {
+	if parts.len == 0 {
+		return m
+	}
+	head := parts[0]
+	mut out := map[string]Dyn{}
+	for k, v in m {
+		if k != head {
+			out[k] = v
+			continue
+		}
+		if parts.len == 1 {
+			// ключ удаляем
+			continue
+		}
+		out[k] = omit_nested(v, parts[1..])
+	}
+	return out
+}
+
+// omit_nested — удаление по пути во вложенном значении.
+fn omit_nested(v Dyn, parts []string) Dyn {
+	if v is map[string]Dyn {
+		return omit_path(v, parts)
+	}
+	return v
 }
 
 // pick — карта только с перечисленными ключами.

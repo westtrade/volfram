@@ -116,16 +116,22 @@ pub fn (r &StatsdReporter) generate_line(metric &MetricReportItem, value &Metric
 	mut line := ''
 	match metric.typ {
 		metric_type_counter {
-			if !value.has_value {
+			if value.has_raw {
+				line = '${metric_name}:${metric_report_label_value(value.raw)}|c'
+			} else if value.has_value {
+				line = '${metric_name}:${metric_number_str(value.value)}|c'
+			} else {
 				return none
 			}
-			line = '${metric_name}:${metric_number_str(value.value)}|c'
 		}
 		metric_type_gauge {
-			if !value.has_value {
+			if value.has_raw {
+				line = '${metric_name}:${metric_report_label_value(value.raw)}|g'
+			} else if value.has_value {
+				line = '${metric_name}:${metric_number_str(value.value)}|g'
+			} else {
 				return none
 			}
-			line = '${metric_name}:${metric_number_str(value.value)}|g'
 		}
 		metric_type_info {
 			if !value.has_raw {

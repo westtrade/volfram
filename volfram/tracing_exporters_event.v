@@ -166,6 +166,36 @@ pub fn (mut e EventTraceExporter) generate_tracing_data() []Dyn {
 	return out
 }
 
+// generate_tracing_data_from_queue — payload батча, когда очередь пришла
+// готовыми объектами (в порте `queue` хранит id спанов, поэтому для вызовов
+// по снимку данные берутся из него самого).
+//
+// В эталоне элемент очереди — любой объект: `spanToEvent` делает
+// `span = Object.assign({}, span)` и, если у копии есть `error`, заменяет его
+// на `errorToObject(error)` (`references/moleculer/src/tracing/exporters/event.js:166-180`).
+pub fn (e &EventTraceExporter) generate_tracing_data_from_queue(queue []Dyn) []Dyn {
+	mut out := []Dyn{}
+	for item in queue {
+		if item is map[string]Dyn {
+			mut cp := map[string]Dyn{}
+			for k, v in item {
+				cp[k] = v
+			}
+			if er := cp['error'] {
+				if !trace_is_falsy(er) {
+					if eo := e.error_to_object(er) {
+						cp['error'] = Dyn(eo)
+					}
+				}
+			}
+			out << Dyn(cp)
+		} else {
+			out << item
+		}
+	}
+	return out
+}
+
 // span_to_event_map — Object.assign({}, span) + errorToObject(error).
 pub fn (mut e EventTraceExporter) span_to_event_map(span &Span) map[string]Dyn {
 	mut m := map[string]Dyn{}

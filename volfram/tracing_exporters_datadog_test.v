@@ -49,6 +49,7 @@ fn dd_as_map(d Dyn) map[string]Dyn {
 	return map[string]Dyn{}
 }
 
+// case: unit/tracing/exporters/datadog.spec.js#01-should-create-with-default-options
 fn test_dd_defaults_and_init_message() {
 	e := new_dd_test_exporter(none)
 	assert as_string(e.BaseTraceExporter.opts['agentUrl'] or { Dyn('') }) == datadog_default_agent_url
@@ -194,4 +195,24 @@ fn test_dd_payload_json() {
 	assert text.starts_with('[')
 	assert text.contains('"name":"math.add"')
 	assert text.contains('"meta":{')
+}
+
+// case: unit/tracing/exporters/datadog.spec.js#02-should-create-with-custom-options
+fn test_dd_custom_options() {
+	e := new_dd_test_exporter({
+		'agentUrl':         Dyn('http://datadog-agent:8126')
+		'env':              Dyn('testing')
+		'samplingPriority': Dyn('USER_KEEP')
+		'tracerOptions':    Dyn(map[string]Dyn{'b': Dyn(10)})
+		'defaultTags':      Dyn(map[string]Dyn{'c': Dyn(15)})
+	})
+	assert as_string(e.BaseTraceExporter.opts['agentUrl'] or { Dyn('') }) == 'http://datadog-agent:8126'
+	assert as_string(e.BaseTraceExporter.opts['env'] or { Dyn('') }) == 'testing'
+	assert as_string(e.BaseTraceExporter.opts['samplingPriority'] or { Dyn('') }) == 'USER_KEEP'
+	assert as_int(dd_as_map(e.BaseTraceExporter.opts['tracerOptions'] or { Dyn('') })['b'] or {
+		Dyn(0)
+	}) == 10
+	assert as_int(dd_as_map(e.BaseTraceExporter.opts['defaultTags'] or { Dyn('') })['c'] or {
+		Dyn(0)
+	}) == 15
 }

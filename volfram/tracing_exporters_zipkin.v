@@ -190,7 +190,10 @@ pub fn (e &ZipkinTraceExporter) make_payload(span &Span) map[string]Dyn {
 		}
 	}
 	if span.has_error {
-		err := moleculer_error(span.error_message, 500, 'ERROR', map[string]Dyn{})
+		// Ошибка переносится целиком, если она пришла объектом; иначе
+		// собирается запасная (`if (isObject(span.error)) ...`,
+		// `references/moleculer/src/tracing/exporters/zipkin.js:185-203`).
+		err := span.error_obj or { moleculer_error(span.error_message, 500, 'ERROR', map[string]Dyn{}) }
 		if err_obj := e.BaseTraceExporter.error_to_object(Dyn(err)) {
 			if flat := e.BaseTraceExporter.flatten_tags_with(Dyn(err_obj), true, 'error') {
 				for k, v in flat {

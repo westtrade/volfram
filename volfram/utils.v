@@ -10,7 +10,6 @@ module volfram
 
 import os
 import rand
-import regex
 import time
 
 const units = ['h', 'm', 's', 'ms', 'μs', 'ns']
@@ -33,7 +32,12 @@ pub fn is_string(v Dyn) bool {
 }
 
 // is_object — значение является непустым объектом (картой, массивом или структурой).
+// Явный `null` объектом не считается: в JS `isObject(null) === false`, а
+// `NullValue` — это маркер null, а не структура данных.
 pub fn is_object(v Dyn) bool {
+	if v is NullValue {
+		return false
+	}
 	return v !is string && v !is int && v !is i64 && v !is f64 && v !is bool
 }
 
@@ -204,18 +208,114 @@ pub fn match(text string, pattern string) bool {
 		}
 	}
 
-	// Регулярное выражение для сложных шаблонов.
-	mut p := pattern
-	if p.starts_with('$') {
-		p = '\\' + p
+	// Сложные шаблоны разбираются собственным сопоставителем, а не vlib-regex.
+	//
+	// Причина: `regex_opt` в vlib 0.5.2 некорректно обрабатывает классы после
+	// квантификатора — `^[^.]*[.]cc$` совпадает с `a.b.cc`, а `^a\\..*$`
+	// падает с `err_consecutive_dots`. Семантика JS-версии (подстановки
+	// `?`→`.`, `*`→`[^\.]*`, `**`→`.*`) выражается напрямую.
+	return match_tokens(text, tokenize_pattern(pattern))
+}
+
+// MatchTokKind — вид токена шаблона.
+enum MatchTokKind {
+	lit  // обычный символ
+	any  // `.` в шаблоне: любой символ, как в JS-regex
+	one  // `?`: ровно один символ
+	seg  // `*`: любая последовательность без точки
+	deep // `**`: любая последовательность, включая точки
+}
+
+struct MatchTok {
+	kind MatchTokKind
+	ch   u8
+}
+
+// tokenize_pattern — разбирает шаблон в токены.
+fn tokenize_pattern(pattern string) []MatchTok {
+	mut toks := []MatchTok{cap: pattern.len}
+	mut i := 0
+	for i < pattern.len {
+		c := pattern[i]
+		// `$` в начале JS-версия экранирует, то есть он литерален.
+		if c == `*` {
+			if i + 1 < pattern.len && pattern[i + 1] == `*` {
+				toks << MatchTok{ kind: .deep }
+				i += 2
+			} else {
+				toks << MatchTok{ kind: .seg }
+				i++
+			}
+			continue
+		}
+		if c == `?` {
+			toks << MatchTok{ kind: .one }
+			i++
+			continue
+		}
+		if c == `.` {
+			toks << MatchTok{ kind: .any }
+			i++
+			continue
+		}
+		toks << MatchTok{ kind: .lit, ch: c }
+		i++
 	}
-	p = p.replace('?', '.')
-	p = p.replace('**', '§§§')
-	p = p.replace('*', '[^\\.]*')
-	p = p.replace('§§§', '.*')
-	p = '^' + p + '$'
-	mut re := regex.regex_opt(p) or { return false }
-	return re.matches_string(text)
+	return toks
+}
+
+// match_tokens — полное (анкорированное) сопоставление текста с токенами.
+fn match_tokens(text string, toks []MatchTok) bool {
+	mut memo := map[i64]i8{}
+	return match_tokens_at(text, toks, 0, 0, mut memo)
+}
+
+fn match_tokens_at(text string, toks []MatchTok, ti int, si int, mut memo map[i64]i8) bool {
+	key := i64(ti) * i64(text.len + 1) + i64(si)
+	if cached := memo[key] {
+		return cached == 1
+	}
+	mut result := false
+	if ti == toks.len {
+		result = si == text.len
+	} else {
+		tok := toks[ti]
+		match tok.kind {
+			.lit {
+				result = si < text.len && text[si] == tok.ch
+					&& match_tokens_at(text, toks, ti + 1, si + 1, mut memo)
+			}
+			.any, .one {
+				result = si < text.len && match_tokens_at(text, toks, ti + 1, si + 1, mut memo)
+			}
+			.seg {
+				// Пустое совпадение и любое число символов до ближайшей точки.
+				mut k := si
+				for {
+					if match_tokens_at(text, toks, ti + 1, k, mut memo) {
+						result = true
+						break
+					}
+					if k >= text.len || text[k] == `.` {
+						break
+					}
+					k++
+				}
+			}
+			.deep {
+				mut k := si
+				for k <= text.len {
+					if match_tokens_at(text, toks, ti + 1, k, mut memo) {
+						result = true
+						break
+					}
+					k++
+				}
+			}
+		}
+	}
+	memo[key] = if result { i8(1) } else { i8(2) }
+	return result
 }
 
 // ── Предупреждения ──────────────────────────────────────────────────────────
@@ -238,6 +338,8 @@ pub fn dot_set(mut obj map[string]Dyn, path string, value Dyn) ! {
 		if existing := obj[part] {
 			if existing is map[string]Dyn {
 				child = existing.clone()
+			} else if existing is NullValue {
+				// JS: `obj[part] == null` заменяется на пустой объект.
 			} else {
 				return error("Value already set and it's not an object")
 			}

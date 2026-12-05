@@ -41,6 +41,10 @@ pub mut:
 	default_strategy_opts map[string]Dyn
 	// actions — имя действия → список эндпоинтов.
 	actions map[string]&EndpointList
+	// order — порядок вставки имён. В JS `actions` — `Map`, и `list()` отдаёт
+	// действия ровно в порядке вставки; `map` в V порядок не сохраняет, поэтому
+	// он ведётся отдельно. Пустой список — обычная сортировка по имени.
+	order []string
 }
 
 // new_action_catalog — конструктор
@@ -77,6 +81,7 @@ pub fn (mut c ActionCatalog) add(node &Node, service &ServiceItem, action map[st
 		list = new_endpoint_list(c.registry, c.broker, name, '', EndpointListKind.action,
 			strategy, opts)
 		c.actions[name] = list
+		c.order << name
 	}
 	list.add(node, service, action)
 	return list
@@ -143,12 +148,11 @@ pub mut:
 }
 
 // list — отфильтрованный список действий (порт `list({...})`).
-// Результат отсортирован по имени; в отличие от JS, где порядок вставки,
-// порядок в V детерминированный.
+// Сохраняет порядок первой регистрации, как JS Map; ключи, восстановленные
+// из снимка без `order`, дописываются по имени для детерминированности.
 pub fn (c &ActionCatalog) list(opts ActionCatalogListOptions) []map[string]Dyn {
 	mut res := []map[string]Dyn{}
-	mut names := c.actions.keys()
-	names.sort()
+	names := ordered_keys(c.order, c.actions.keys())
 	for key in names {
 		if opts.skip_internal && key.starts_with('$') {
 			continue

@@ -2,6 +2,17 @@ module volfram
 
 // Тесты порта `src/serializers/base.js` (volfram/serializers_base.v).
 
+// bytes_of — содержимое `[]u8`-значения как строка.
+//
+// Транспортный вид JSON-поля — байты (`Buffer.from(...)` в оригинале), а не
+// строка, поэтому `as_string` тут не подходит.
+fn bytes_of(v Dyn) string {
+	if v is []u8 {
+		return v.bytestr()
+	}
+	return as_string(v)
+}
+
 fn test_json_encode_any_nested() {
 	mut m := map[string]Dyn{}
 	m['b'] = Dyn(2)
@@ -90,7 +101,8 @@ fn test_convert_data_to_transport() {
 	obj['params'] = Dyn(inner)
 	s.convert_data_to_transport(mut obj, 'params', 'paramsType')
 	assert as_int(obj['paramsType']) == datatype_json
-	assert as_string(obj['params']) == '{"n":5}'
+	assert obj['params'] is []u8
+	assert bytes_of(obj['params']) == '{"n":5}'
 }
 
 fn test_convert_data_from_transport() {
@@ -139,7 +151,8 @@ fn test_serialize_custom_fields_request_and_response() {
 	req['meta'] = Dyn(meta)
 	out := s.serialize_custom_fields(packet_type_request, mut req)
 	assert as_int(out['paramsType']) == datatype_json
-	assert as_string(out['params']) == '{"a":1}'
+	assert out['params'] is []u8
+	assert bytes_of(out['params']) == '{"a":1}'
 	assert as_string(out['meta']) == '{"user":"bob"}'
 
 	// ERROR в ответе тоже приводится к строке
@@ -200,4 +213,28 @@ fn test_null_marker() {
 	assert is_null(null_value())
 	assert !is_null(Dyn(0))
 	assert !is_null(Dyn(''))
+}
+
+fn test_event_data_is_buffer_on_the_wire() {
+	// В оригинале `data` после `serializeCustomFields` — `Buffer`, поэтому
+	// JSON-сериализатор печатает его как `{"type":"Buffer","data":[...]}`,
+	// а не как строку с JSON внутри. От этого зависит совместимость с
+	// JS-узлом: там поле читается как бинарь (`DATATYPE_JSON` + Buffer).
+	s := new_serializer()
+	mut obj := map[string]Dyn{}
+	mut data := map[string]Dyn{}
+	data['id'] = Dyn(5)
+	obj['data'] = Dyn(data)
+	mut out := s.serialize_custom_fields(packet_type_event, mut obj)
+	assert out['data'] is []u8
+	assert bytes_of(out['data']) == '{"id":5}'
+	js := new_json_serializer()
+	buf := js.serialize(out, packet_type_event)!
+	assert buf.bytestr() == '{"data":{"type":"Buffer","data":[123,34,105,100,34,58,53,125]},"dataType":2}'
+	// и обратно: байты разворачиваются в объект
+	back := s.deserialize_custom_fields(packet_type_event, mut out) or {
+		assert false, '${err}'
+		return
+	}
+	assert as_int(as_map(back['data'])['id']) == 5
 }

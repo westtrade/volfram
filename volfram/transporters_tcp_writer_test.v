@@ -32,6 +32,25 @@ fn (mut l WriterTestListener) on_end(node_id string) {
 	l.ends << node_id
 }
 
+// WriterPartialConn — детерминированная имитация коротких записей сокета.
+struct WriterPartialConn {
+mut:
+	bytes       []u8
+	chunk_size  int
+	calls       int
+	no_progress bool
+}
+
+fn (mut w WriterPartialConn) write(buf []u8) !int {
+	w.calls++
+	if w.no_progress {
+		return 0
+	}
+	n := if buf.len < w.chunk_size { buf.len } else { w.chunk_size }
+	w.bytes << buf[..n]
+	return n
+}
+
 // WriterTestServer — слушатель и его порт.
 struct WriterTestServer {
 	listener &net.TcpListener
@@ -89,6 +108,7 @@ fn writer_test_read_frame(conn &net.TcpConn) !WriterTestFrame {
 	}
 }
 
+// case: unit/transporters/tcp/tcp-writer.spec.js#01-check-constructor
 fn test_writer_defaults() {
 	w := new_tcp_writer(Dyn('t'))
 	assert w.opts.max_connections == tcp_writer_default_max_connections
@@ -135,6 +155,7 @@ fn test_writer_connect_and_send() {
 	srv.listener.close() or {}
 }
 
+// case: unit/transporters/tcp/tcp-writer.spec.js#02-should-call-connect-if-no-socket
 fn test_writer_send_connects_lazily() {
 	mut srv := writer_test_start_listener()!
 	port := srv.port
@@ -155,6 +176,7 @@ fn test_writer_send_connects_lazily() {
 	srv.listener.close() or {}
 }
 
+// case: unit/transporters/tcp/tcp-writer.spec.js#04-should-not-call-connect-call-write
 fn test_writer_send_uses_existing_socket() {
 	mut srv := writer_test_start_listener()!
 	port := srv.port
@@ -201,6 +223,7 @@ fn test_writer_last_used_updated_only_for_non_gossip() {
 	srv.listener.close() or {}
 }
 
+// case: unit/transporters/tcp/tcp-writer.spec.js#07-should-call-manageconnections
 fn test_writer_manage_connections_closes_oldest() {
 	mut srv := writer_test_start_listener()!
 	port := srv.port
@@ -264,6 +287,7 @@ fn test_writer_remove_socket_and_close() {
 	srv.listener.close() or {}
 }
 
+// case: unit/transporters/tcp/tcp-writer.spec.js#06-should-connect-send-sendhello
 fn test_writer_send_hello_hook_called() {
 	mut srv := writer_test_start_listener()!
 	port := srv.port
@@ -278,6 +302,7 @@ fn test_writer_send_hello_hook_called() {
 	srv.listener.close() or {}
 }
 
+// case: unit/transporters/tcp/tcp-writer.spec.js#09-should-reject-if-connect-throw-exception
 fn test_writer_connect_error_notifies_listener() {
 	mut w := new_tcp_writer(Dyn('t'), TcpWriterOpts{
 		max_connections: 32
@@ -300,7 +325,56 @@ fn test_writer_connect_error_notifies_listener() {
 	assert false
 }
 
+fn test_writer_full_write_after_partial_writes() {
+	mut conn := &WriterPartialConn{
+		chunk_size: 3
+	}
+	payload := 'abcdefgh'.bytes()
+	write_tcp_payload(mut conn, payload)!
+	assert conn.bytes == payload
+	assert conn.calls == 3
+}
+
+fn test_writer_no_progress_is_error() {
+	mut conn := &WriterPartialConn{
+		chunk_size:  3
+		no_progress: true
+	}
+	write_tcp_payload(mut conn, 'payload'.bytes()) or {
+		assert err.msg() == 'TCP socket write made no progress'
+		assert conn.calls == 1
+		return
+	}
+	assert false
+}
+
 fn test_format_host_port() {
 	assert format_host_port('127.0.0.1', 4444) == '127.0.0.1:4444'
 	assert format_host_port('::1', 4444) == '[::1]:4444'
+}
+
+// case: unit/transporters/tcp/tcp-writer.spec.js#03-should-reject-error-and-call-removesocket-if-write-throw-err
+fn test_writer_send_error_removes_socket() {
+	mut srv := writer_test_start_listener()!
+	port := srv.port
+	mut w, _ := writer_test_writer(port, 32)
+	w.connect('peer')!
+	conn := srv.listener.accept()!
+	// Закрываем клиентский сокет сами: следующая запись упадёт, и writer
+	// обязан снять соединение из карты (JS: `removeSocket` в catch).
+	if s := w.sockets['peer'] {
+		s.close() or {}
+	}
+	mut failed := false
+	w.send('peer', packet_event_id, 'x'.bytes()) or {
+		failed = true
+		assert err.msg().contains("Unable to send packet to 'peer'")
+	}
+	assert failed
+	assert !w.is_alive('peer')
+	assert !('peer' in w.last_used)
+
+	w.close()
+	conn.close() or {}
+	srv.listener.close() or {}
 }

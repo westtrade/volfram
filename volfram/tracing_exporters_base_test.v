@@ -40,6 +40,7 @@ fn base_trace_spec_obj() Dyn {
 	return obj
 }
 
+// case: unit/tracing/exporters/base.spec.js#01-should-create-with-default-options
 fn test_base_exporter_default_opts() {
 	e := new_base_trace_exporter(none)
 
@@ -48,6 +49,7 @@ fn test_base_exporter_default_opts() {
 	assert e.tracer == none
 }
 
+// case: unit/tracing/exporters/base.spec.js#02-should-create-with-custom-options
 fn test_base_exporter_custom_opts() {
 	mut opts := map[string]Dyn{}
 	opts['some'] = Dyn('thing')

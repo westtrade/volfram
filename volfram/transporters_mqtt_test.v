@@ -181,6 +181,7 @@ fn mqtt_test_transporter(broker &FakeMqttBroker, node string) &TransporterMQTT {
 	return t
 }
 
+// case: unit/transporters/mqtt.spec.js#01-check-constructor
 fn test_mqtt_defaults() {
 	t := new_transporter_mqtt(none)
 	assert t.options.qos == 0
@@ -195,6 +196,7 @@ fn test_mqtt_defaults() {
 	assert t.broadcasts.len == 0
 }
 
+// case: unit/transporters/mqtt.spec.js#03-check-constructor-with-options
 fn test_mqtt_options_extracted_from_map() {
 	t := new_transporter_mqtt(Dyn(map[string]Dyn{
 		'qos':            Dyn(1)
@@ -213,6 +215,7 @@ fn test_mqtt_options_extracted_from_map() {
 	assert t.topic_separator == '/'
 }
 
+// case: unit/transporters/mqtt.spec.js#02-check-constructor-with-string-param
 fn test_mqtt_string_options_become_url() {
 	t := new_transporter_mqtt(Dyn('mqtt://localhost:1883'))
 	assert t.options.qos == 0

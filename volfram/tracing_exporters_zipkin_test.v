@@ -49,6 +49,7 @@ fn zk_as_map(d Dyn) map[string]Dyn {
 	return map[string]Dyn{}
 }
 
+// case: unit/tracing/exporters/zipkin.spec.js#01-should-create-with-default-options
 fn test_zipkin_defaults() {
 	e := new_zipkin_test_exporter(none)
 	assert as_string(e.BaseTraceExporter.opts['baseURL'] or { Dyn('') }) == 'http://localhost:9411'
@@ -180,4 +181,26 @@ fn test_zipkin_parent_and_no_service() {
 	assert is_null(le['serviceName'] or { Dyn('') })
 	tags := zk_as_map(p2['tags'] or { Dyn('') })
 	assert is_null(tags['service'] or { Dyn('') })
+}
+
+// case: unit/tracing/exporters/zipkin.spec.js#02-should-create-with-custom-options
+fn test_zipkin_custom_options() {
+	e := new_zipkin_test_exporter({
+		'baseURL':        Dyn('http://zipkin-server:9411')
+		'interval':       Dyn(10)
+		'payloadOptions': Dyn(map[string]Dyn{'debug': Dyn(true)})
+		'defaultTags':    Dyn(map[string]Dyn{'a': Dyn(5)})
+		'headers':        Dyn(map[string]Dyn{'X-B3-Sampled': Dyn(0)})
+	})
+	assert as_string(e.BaseTraceExporter.opts['baseURL'] or { Dyn('') }) == 'http://zipkin-server:9411'
+	assert as_int(e.BaseTraceExporter.opts['interval'] or { Dyn(0) }) == 10
+	assert as_bool(zk_as_map(e.BaseTraceExporter.opts['payloadOptions'] or { Dyn('') })['debug'] or {
+		Dyn(false)
+	})
+	assert as_int(zk_as_map(e.BaseTraceExporter.opts['headers'] or { Dyn('') })['X-B3-Sampled'] or {
+		Dyn(-1)
+	}) == 0
+	assert as_int(zk_as_map(e.BaseTraceExporter.opts['defaultTags'] or { Dyn('') })['a'] or {
+		Dyn(0)
+	}) == 5
 }

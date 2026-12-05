@@ -140,3 +140,22 @@ fn test_json_ext_custom_type_roundtrip() {
 struct BigNumber {
 	value string
 }
+
+fn test_json_ext_bigint_roundtrip() {
+	// В JS `BigInt` — отдельный тип: `JSON.stringify` на нём падает, а
+	// `json-extended` помечает его `[[BI]]`. Разобранное значение обязано
+	// уехать обратно с тем же префиксом, иначе JS-узел получит `Number`.
+	s := new_json_ext_serializer(none)
+	mut m := map[string]Dyn{}
+	m['big'] = Dyn(JsonExtBigInt{
+		s: '98765432123456789'
+	})
+	buf := s.serialize(m, 'REQ')!
+	assert buf.bytestr() == '{"big":"[[BI]]98765432123456789"}'
+	back := s.deserialize(buf, 'REQ')!
+	assert back['big'] is JsonExtBigInt
+	assert (back['big'] as JsonExtBigInt).s == '98765432123456789'
+	// повторная сериализация не должна превращать BigInt в число
+	again := s.serialize(back, 'REQ')!
+	assert again.bytestr() == '{"big":"[[BI]]98765432123456789"}'
+}

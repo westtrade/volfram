@@ -46,15 +46,16 @@ fn (b FakeBroker) call_middleware_hook(hook string, svc Dyn, reverse bool) ! {
 	}
 }
 
-fn (b FakeBroker) add_local_service(svc Dyn) ! {
+fn (b FakeBroker) add_local_service(svc &Service) ! {
+	_ = svc
 	unsafe {
 		b.state.added << 'svc'
 	}
 }
 
-fn (b FakeBroker) register_local_service(spec ServiceSpecification) ! {
+fn (b FakeBroker) register_local_service(svc &Service) ! {
 	unsafe {
-		b.state.registered << spec.full_name
+		b.state.registered << svc.full_name
 	}
 }
 

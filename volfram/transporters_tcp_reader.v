@@ -46,12 +46,17 @@ import time
 // tcp_reader_default_max_packet_size — значение `maxPacketSize` по умолчанию
 // (src/transporters/tcp.js:87): 1 MB.
 pub const tcp_reader_default_max_packet_size = 1 * 1024 * 1024
+// tcp_reader_default_max_connections — общий лимит активных входящих сокетов.
+pub const tcp_reader_default_max_connections = 32
+// tcp_reader_max_reads_per_poll — ограничение чтений одного клиента за poll.
+const tcp_reader_max_reads_per_poll = 4
 
 // TcpReaderOpts — опции читателя (подмножество опций TCP-транспорта).
 pub struct TcpReaderOpts {
 pub mut:
 	port            int    // JS opts.port; 0 — случайный свободный порт
 	max_packet_size int    // JS opts.maxPacketSize
+	max_connections int    // JS opts.maxConnections; < 0 — без ограничения
 	host            string // адрес прослушивания (в JS — все интерфейсы)
 }
 
@@ -60,6 +65,7 @@ pub fn new_tcp_reader_opts() TcpReaderOpts {
 	return TcpReaderOpts{
 		port:            0
 		max_packet_size: tcp_reader_default_max_packet_size
+		max_connections: tcp_reader_default_max_connections
 		host:            '0.0.0.0'
 	}
 }
@@ -128,6 +134,9 @@ pub fn new_tcp_reader(transporter Dyn, opts ?TcpReaderOpts) &TcpReader {
 		if o.max_packet_size == 0 {
 			o.max_packet_size = tcp_reader_default_max_packet_size
 		}
+		if o.max_connections == 0 {
+			o.max_connections = tcp_reader_default_max_connections
+		}
 	}
 	return &TcpReader{
 		opts:            o
@@ -175,12 +184,19 @@ pub fn (mut r TcpReader) listen() !int {
 	return r.opts.port
 }
 
+fn (r &TcpReader) at_connection_limit() bool {
+	return r.opts.max_connections > 0 && r.socket_count() >= r.opts.max_connections
+}
+
 // accept — принять одно соединение (блокирующе) и зарегистрировать его.
 //
 // Сбрасывает таймаут accept (в JS ожидание бесконечное).
 pub fn (mut r TcpReader) accept() !&net.TcpConn {
 	if r.server == unsafe { nil } {
 		return IError(transporter_not_implemented('listen'))
+	}
+	if r.at_connection_limit() {
+		return error('TCP reader connection limit reached (${r.opts.max_connections})')
 	}
 	r.server.set_accept_timeout(0)
 	conn := r.server.accept() or {
@@ -201,6 +217,9 @@ pub fn (mut r TcpReader) accept_pending(timeout_ms int) int {
 	r.server.set_accept_timeout(timeout_ms * time.millisecond)
 	mut accepted := 0
 	for {
+		if r.at_connection_limit() {
+			break
+		}
 		conn := r.server.accept() or {
 			break
 		}
@@ -228,25 +247,32 @@ pub fn (mut r TcpReader) on_tcp_client_connected(conn &net.TcpConn) {
 	}
 }
 
-// read_client_at — прочитать всё, что доступно по соединению с индексом
-// `index`, и раздать кадры.
-//
-// Возвращает число распакованных кадров. Таймаут чтения — обычный выход из
-// цикла; `io.Eof` и ошибка парсера закрывают соединение, как в JS.
-//
-// Индекс, а не `&TcpReaderClient`: в V 0.5.2 мутирующие вызовы на поле
-// структуры, полученной по неизменяемой ссылке, запрещены.
+// read_client_at — прочитать доступные данные по соединению с индексом
+// `index` в пределах обычного read_timeout и раздать кадры.
 pub fn (mut r TcpReader) read_client_at(index int) int {
+	timeout_ms := if r.read_timeout_ms > 0 { r.read_timeout_ms } else { 1 }
+	deadline := time.sys_mono_now() + u64(timeout_ms) * u64(time.millisecond)
+	return r.read_client_at_until(index, 0, deadline)
+}
+
+// read_client_at_until — max_reads == 0 сохраняет старый режим без лимита
+// чтений; poll передаёт явный лимит и общий монотонный дедлайн.
+fn (mut r TcpReader) read_client_at_until(index int, max_reads int, deadline u64) int {
 	if index < 0 || index >= r.clients.len {
 		return 0
 	}
 	if r.clients[index].closed || r.clients[index].conn == unsafe { nil } {
 		return 0
 	}
-	r.clients[index].conn.set_read_timeout(r.read_timeout_ms * time.millisecond)
 	mut buf := []u8{len: 65536}
 	mut frames := 0
-	for {
+	mut reads := 0
+	for max_reads == 0 || reads < max_reads {
+		now := time.sys_mono_now()
+		if now >= deadline {
+			break
+		}
+		r.clients[index].conn.set_read_timeout(time.Duration(deadline - now))
 		n := r.clients[index].conn.read(mut buf) or {
 			if err is io.Eof {
 				r.log_debug("TCP client disconnected from '${r.clients[index].address}'!")
@@ -254,6 +280,7 @@ pub fn (mut r TcpReader) read_client_at(index int) int {
 			}
 			break
 		}
+		reads++
 		if n <= 0 {
 			r.log_debug("TCP client disconnected from '${r.clients[index].address}'!")
 			r.close_socket(r.clients[index].conn)
@@ -262,7 +289,6 @@ pub fn (mut r TcpReader) read_client_at(index int) int {
 		parsed := r.clients[index].parser.write(buf[..n]) or {
 			r.log_warn('Packet parser error!')
 			r.log_debug(err.msg())
-			r.close_socket(r.clients[index].conn)
 			break
 		}
 		for frame in parsed {
@@ -277,18 +303,25 @@ pub fn (mut r TcpReader) read_client_at(index int) int {
 }
 
 // poll — прочитать доступные данные по всем соединениям и вернуть число
-// разобранных кадров (замена `socket.pipe(parser)` + цикла событий).
-//
-// `timeout_ms` — бюджет на одно соединение; для «опроса без ожидания»
-// передают 1.
+// разобранных кадров. timeout_ms — общий бюджет ожидания всех клиентов;
+// каждый получает долю оставшегося времени и не более четырёх чтений.
 pub fn (mut r TcpReader) poll(timeout_ms int) int {
 	mut handled := 0
+	budget_ms := if timeout_ms > 0 { timeout_ms } else { 1 }
+	deadline := time.sys_mono_now() + u64(budget_ms) * u64(time.millisecond)
+	mut remaining_clients := r.socket_count()
 	for i in 0 .. r.clients.len {
 		if r.clients[i].closed {
 			continue
 		}
-		r.clients[i].conn.set_read_timeout(timeout_ms * time.millisecond)
-		handled += r.read_client_at(i)
+		now := time.sys_mono_now()
+		if now >= deadline {
+			break
+		}
+		remaining := deadline - now
+		share := (remaining + u64(remaining_clients) - 1) / u64(remaining_clients)
+		handled += r.read_client_at_until(i, tcp_reader_max_reads_per_poll, now + share)
+		remaining_clients--
 	}
 	r.prune_clients()
 	return handled

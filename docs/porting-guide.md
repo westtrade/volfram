@@ -169,6 +169,10 @@ v -o .tmp/build/probe .tmp/probe/main.v   # сборка пакета снару
 | 19 | возврат `b.values[hash]` напрямую из функции `?T` теряет `none` (индекс карты разворачивается в нулевое значение) | `if k in m { return m[k] } return none` |
 | 20 | `f64.trunc()/abs()` линкуются в несуществующие C-символы | `math.trunc`, `math.abs` |
 | 21 | `v fmt` не работает (read-only VROOT) | форматировать вручную |
+| 22 | **упаковка интерфейса в пустой `Dyn` не генерируется**, если в единице компиляции нет ни одного реализатора этого интерфейса: cgen печатает `return b;` без упаковки, и cc падает с `incompatible types when returning type 'X' but 'Dyn' was expected` (проявляется только при сборке тестов пакета — реализатор живёт в коде приложения) | копировать побайтово: `mut out := Dyn(0); unsafe { vmemcpy(&out, &b, sizeof(Dyn)) }` — раскладка всех интерфейсов V одинакова (`{void* _object, u32 _typ}`), `_typ` уже содержит id конкретного типа; см. `box_transit_broker` в `volfram/transit.v` |
+| 23 | `x.clone()` на смарткасте immutable-значения (`if item is map[string]Dyn { item.clone() }`) даёт `aliases mutable data from an immutable value` | копировать вручную циклом `for k, v in item { m[k] = v }` |
+| 24 | у базового класса нет виртуальных вызовов: метод базы, вызванный из другого метода базы (`prepublish` → `publish`), всегда попадает в реализацию БАЗЫ, а не наследника | нужный наследнику фильтр дублировать в шве драйвера (`TcpTransporter.send_packet`), либо выносить в поле-функцию |
+| 25 | `Dyn`-поле, в которое упакован базовый указатель (`[]&Endpoint` → `Dyn(ep)`), помнит СТАТИЧЕСКИЙ тип бокса: `Dyn(&EventEndpoint)` доезжает как `&Endpoint`, и поля наследника теряются | обрабатывать базовый тип явно: `if ep is Endpoint { return ep.id }` в `endpoint_id` (`volfram/context.v`) |
 
 Полезные хелперы, уже готовые в `volfram/utils.v`: `as_map`, `as_array`, `as_string`,
 `as_int`, `as_bool`, `match`, `humanize`, `generate_token`, `uniq`, `dot_set`, `safety_object`.

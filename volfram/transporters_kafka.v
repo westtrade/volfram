@@ -183,6 +183,10 @@ fn (mut d KafkaDriver) send(topic string, data []u8, meta Dyn) ! {
 	return IError(kafka_driver_not_connected('send'))
 }
 
+fn (mut d KafkaDriver) publish(packet Packet) ! {
+	d.t.publish(packet)!
+}
+
 // TransporterKafka — Kafka-транспорт (порт `class KafkaTransporter`).
 @[heap]
 pub struct TransporterKafka {

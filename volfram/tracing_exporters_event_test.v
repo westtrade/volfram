@@ -49,6 +49,7 @@ fn event_as_map(d Dyn) map[string]Dyn {
 	return map[string]Dyn{}
 }
 
+// case: unit/tracing/exporters/event.spec.js#01-should-create-with-default-options
 fn test_event_defaults() {
 	e := new_event_test_exporter(none)
 	assert as_string(e.BaseTraceExporter.opts['eventName'] or { Dyn('') }) == '$tracing.spans'
@@ -183,4 +184,24 @@ fn test_event_stop_and_manual_flush() {
 	e.span_finished(&s2)!
 	assert e.queue.len == 0
 	assert e.sent.len == 2
+}
+
+// case: unit/tracing/exporters/event.spec.js#02-should-create-with-custom-options
+fn test_event_custom_options() {
+	e := new_event_test_exporter({
+		'eventName':      Dyn('my-tracing.spans')
+		'sendStartSpan':  Dyn(true)
+		'sendFinishSpan': Dyn(true)
+		'broadcast':      Dyn(true)
+		'interval':       Dyn(10)
+		'defaultTags':    Dyn(map[string]Dyn{'a': Dyn(5)})
+	})
+	assert as_string(e.BaseTraceExporter.opts['eventName'] or { Dyn('') }) == 'my-tracing.spans'
+	assert as_bool(e.BaseTraceExporter.opts['sendStartSpan'] or { Dyn(false) })
+	assert as_bool(e.BaseTraceExporter.opts['sendFinishSpan'] or { Dyn(false) })
+	assert as_bool(e.BaseTraceExporter.opts['broadcast'] or { Dyn(false) })
+	assert as_int(e.BaseTraceExporter.opts['interval'] or { Dyn(0) }) == 10
+	assert as_int(event_as_map(e.BaseTraceExporter.opts['defaultTags'] or { Dyn('') })['a'] or {
+		Dyn(0)
+	}) == 5
 }

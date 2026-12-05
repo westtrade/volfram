@@ -1,0 +1,97 @@
+{
+ "source": "docs/test-parity-exemptions.json",
+ "note": "Расхождения, которые нельзя устранить без изменения формы данных на проводе. Каждая запись — не «выключенный тест», а потолок: scripts/parity/case_coverage.py падает, если фактическое число расхождений по операции превысит max_differ, поэтому новая регрессия в этой же операции не спрячется.",
+ "updated": "2026-12-02",
+ "exemptions": [
+  {
+   "mod": "utils.js",
+   "op": "getConstructorName",
+   "max_differ": 67,
+   "total": 754,
+   "kind": "wire-limit",
+   "reason": "Имя JS-класса существует только в рантайме JS: захват видит уже сериализованное значение, у которого класс неотличим от Object. В V на проводе остаются только контейнеры (map/[]Dyn), поэтому getConstructorName возвращает \"Object\".",
+   "example": "getConstructorName(new Cacher()) → JS \"Cacher\", V \"Object\""
+  },
+  {
+   "mod": "context.js",
+   "op": "Context#toJSON",
+   "max_differ": 5,
+   "total": 30,
+   "kind": "type-limit",
+   "reason": "Три независимые причины: (1) JS различает null и undefined, потому что Object.assign перезаписывает значение конструктора явным undefined; в V caller/level — string/int без состояния «не задано»; (2) parentID в JS хранится как есть (число 100), в V — string; (3) service.version в JS число, в V строка.",
+   "example": "V caller:null vs JS caller:undefined; V parentID:\"100\" vs JS parentID:100"
+  },
+  {
+   "mod": "serializers/json-extended.js",
+   "op": "JSONExtSerializer#replacer",
+   "max_differ": 2,
+   "total": 45,
+   "kind": "wire-limit",
+   "reason": "JS различает Map/Set и обычный объект через isMap/isSet, а на проводе Map кодируется как {t:\"map\"} и разворачивается в обычную карту — признак «это был Map» теряется до вызова replacer.",
+   "example": "replacer(obj, \"map\", <Map>) → JS \"[[MP]]{...}\", V отдаёт карту как есть"
+  },
+  {
+   "mod": "serializers/json-extended.js",
+   "op": "JSONExtSerializer#serialize",
+   "max_differ": 4,
+   "total": 10,
+   "kind": "wire-limit",
+   "reason": "Следствие предыдущего: без признака Map/Set сериализатор не ставит префиксы [[MP]]/[[ST]] и не вызывает для них вложенный serialize.",
+   "example": "serialize({map: new Map([...])}) → у V ключ map кодируется как обычный объект"
+  },
+  {
+   "mod": "errors.js",
+   "op": "Regenerator#restore",
+   "max_differ": 2,
+   "total": 10,
+   "kind": "closure-limit",
+   "reason": "В этих кейсах тест регистрирует собственный restorer (addRestorer) — JS-замыкание, возвращающее класс, которого нет в порте. Через JSON замыкание не передаётся, поэтому V идёт штатной веткой recreateError.",
+   "example": "JS name \"MyCustomError\" из пользовательского restorer'а, V — из plain.name"
+  },
+  {
+   "mod": "validators/fastest.js",
+   "op": "FastestValidator#validate",
+   "max_differ": 1,
+   "total": 2,
+   "kind": "hidden-state",
+   "reason": "Записи различаются только поведением мока validator (в одном кейсе он бросает ValidationError 422), а мок лежит в self.opts, который не кодируется в снимок состояния.",
+   "example": "одинаковые аргументы, разный исход — различие целиком в скрытом моке"
+  },
+  {
+   "mod": "validators/index.js",
+   "op": "Fastest#validate",
+   "max_differ": 1,
+   "total": 2,
+   "kind": "hidden-state",
+   "reason": "Тот же класс через реэкспорт validators/index.js.",
+   "example": "см. validators/fastest.js FastestValidator#validate"
+  },
+  {
+   "mod": "utils.js",
+   "op": "removeFromArray",
+   "max_differ": 1,
+   "total": 14,
+   "kind": "identity-limit",
+   "reason": "JS сравнивает элементы по ссылке (indexOf), V — по значению. Через JSON передаётся значение, ссылочная идентичность не представима.",
+   "example": "removeFromArray([{a:1}], {a:1}) → JS оставляет элемент, V удаляет"
+  },
+  {
+   "mod": "strategies/shard.js",
+   "op": "ShardStrategy#getNodeIDByKey",
+   "max_differ": 1,
+   "total": 104,
+   "kind": "hidden-state",
+   "reason": "Ответ приходит из LRUCache, который лежит в self.cache и не кодируется в снимок состояния; при промахе кэша порт считает хеш заново.",
+   "example": "попадание в кэш JS vs пересчёт в V"
+  },
+  {
+   "mod": "strategies/index.js",
+   "op": "Shard#getNodeIDByKey",
+   "max_differ": 1,
+   "total": 104,
+   "kind": "hidden-state",
+   "reason": "Тот же класс через реэкспорт strategies/index.js.",
+   "example": "см. strategies/shard.js ShardStrategy#getNodeIDByKey"
+  }
+ ]
+}

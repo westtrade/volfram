@@ -101,18 +101,23 @@ fn test_resolve_discoverer_instance_is_rejected() {
 }
 
 fn test_resolve_discoverer_urls_and_unknown() {
-	// `redis://` и `rediss://` → Redis, `etcd3://` → Etcd3 (оба не портированы).
-	resolve_discoverer(Dyn('redis://localhost:6379')) or {
-		assert err.msg() == "The 'Redis' discoverer is not ported yet."
+	// `redis://` и `rediss://` → Redis (порт есть), `etcd3://` → Etcd3
+	// (не портирован).
+	rd := resolve_discoverer(Dyn('redis://localhost:6379')) or {
+		assert false, err.msg()
 		return
 	}
-	assert false, 'ожидалась ошибка Redis для redis://'
+	assert rd.value is RedisDiscoverer
+	// Строка целиком уходит в опции как `redis`
+	// (`references/moleculer/src/registry/discoverers/redis.js:48-51`).
+	assert (rd.value as RedisDiscoverer).redis_opts.redis == 'redis://localhost:6379'
 
-	resolve_discoverer(Dyn('rediss://host')) or {
-		assert err.msg() == "The 'Redis' discoverer is not ported yet."
+	rd2 := resolve_discoverer(Dyn('rediss://host')) or {
+		assert false, err.msg()
 		return
 	}
-	assert false, 'ожидалась ошибка Redis для rediss://'
+	assert rd2.value is RedisDiscoverer
+	assert (rd2.value as RedisDiscoverer).redis_opts.redis == 'rediss://host'
 
 	resolve_discoverer(Dyn('etcd3://localhost:2379')) or {
 		assert err.msg() == "The 'Etcd3' discoverer is not ported yet."

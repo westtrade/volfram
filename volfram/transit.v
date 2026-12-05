@@ -156,6 +156,16 @@ pub mut:
 	local_node_disconnected      ?fn () !
 }
 
+// set_discoverer_hooks — подключить обнаружитель реестра (JS `this.discoverer`
+// транзит берёт из `broker.registry.discoverer` в конструкторе).
+//
+// Без этих хуков входящие INFO/HEARTBEAT/DISCOVER молча теряются: узел видит
+// соседа по транспортному gossip, но не узнаёт о его сервисах, и вызовы
+// падают с `Service 'x.y' is not found.`
+pub fn (mut t Transit) set_discoverer_hooks(hooks TransitDiscovererHooks) {
+	t.opts.discoverer = hooks
+}
+
 // TransitMetricsRegisterFn — хук регистрации метрики (замена `metrics.register`).
 pub type TransitMetricsRegisterFn = fn (name string, metric_type string, opts map[string]Dyn)
 
@@ -183,6 +193,12 @@ pub mut:
 	// stream_timeout_ms — замена `setTimeout(..., 1000)` в обработчике
 	// `moleculer-timeout-middleware`.
 	stream_timeout_ms int = 1000
+	// max_stream_pool_chunks — максимум не по порядку пришедших пакетов
+	// в одном входящем потоке; 0 — без ограничения.
+	max_stream_pool_chunks int = 1024
+	// max_stream_pool_bytes — максимум сериализованных данных таких пакетов
+	// в одном входящем потоке; 0 — без ограничения.
+	max_stream_pool_bytes int = 1024 * 1024
 	// now_fn — подменяемые часы (для тестов); по умолчанию `time.now()`.
 	now_fn ?fn () i64
 	// error_regenerator — JS `broker.errorRegenerator`.
@@ -340,6 +356,9 @@ pub mut:
 	prev_seq int = -1
 	// pool — «опоздавшие» чанки по `seq` (JS `$pool`).
 	pool map[int]map[string]Dyn
+	// pool_bytes — сериализованный размер пакетов в `pool`; обновляется за
+	// O(размера пакета), без повторного обхода всего пула.
+	pool_bytes int
 	// timeout_at — момент, когда входящий поток надо закрыть (0 — не закрывать).
 	timeout_at i64
 }
@@ -497,15 +516,39 @@ fn (a TransitErrorHandlerAdapter) handle_error(err IError) {
 
 // ── TransporterTransit для `TransporterBase.init` ───────────────────────────
 
-// broker_ref — JS `transit.broker`.
-//
-// Имя НЕ `ref_broker`: интерфейсы в V структурные, поэтому метод
-// `ref_broker() Dyn` делал бы `Transit` реализацией `LoggerFactoryRef`
-// из `loggers_base.v`, и cgen вставлял бы `Transit` в dispatch-таблицу
-// `LoggerFactoryRef.ref_broker`, где нужен `Dyn`, а у нас `TransitBrokerAPI`
-// (`incompatible types when returning type 'TransitBrokerAPI' but 'Dyn'`).
+// broker_ref — JS `transit.broker` (типизированный доступ внутри порта).
 pub fn (t &Transit) broker_ref() TransitBrokerAPI {
 	return t.broker
+}
+
+// ref_broker — брокер транзита как `Dyn` для контракта `TransporterTransit`
+// (см. `TransporterBase.init`).
+//
+// Возвращать здесь `TransitBrokerAPI` нельзя: интерфейсы в V структурные, и
+// cgen тогда вставляет `Transit` в dispatch-таблицу `LoggerFactoryRef.ref_broker`
+// (там нужен `Dyn`) и падает с
+// `incompatible types when returning type 'TransitBrokerAPI' but 'Dyn'`.
+// Упаковка интерфейса в пустой `Dyn` компилируется корректно.
+pub fn (t &Transit) ref_broker() Dyn {
+	return box_transit_broker(t.broker)
+}
+
+// box_transit_broker — упаковка интерфейса брокера в пустой `Dyn`.
+//
+// Обходной путь для дефекта cgen V 0.5.2: если в единице компиляции нет ни
+// одного типа, реализующего `TransitBrokerAPI` (а при сборке тестов пакета это
+// норма — реализатор живёт в коде приложения), cgen печатает `return b;` без
+// упаковки, и cc падает с
+// `incompatible types when returning type 'TransitBrokerAPI' but 'Dyn' was expected`.
+// Явный каст `Dyn(b)` и generic-обёртка `to_dyn[T](v T) Dyn` печатают то же
+// самое. Раскладка всех интерфейсов V одинакова ({void* _object, u32 _typ}),
+// поэтому копируем значение побайтово — `_typ` уже содержит id конкретного типа.
+fn box_transit_broker(b TransitBrokerAPI) Dyn {
+	mut out := Dyn(0)
+	unsafe {
+		vmemcpy(&out, &b, sizeof(Dyn))
+	}
+	return out
 }
 
 // ref_node_id — JS `transit.nodeID`.
@@ -614,20 +657,43 @@ pub fn (mut t Transit) poll(now_ms i64) {
 	t.expire_incoming_streams(now_ms)
 }
 
-// expire_incoming_streams — закрытие просроченных входящих потоков запросов.
+// expire_incoming_streams — закрытие просроченных входящих потоков запросов
+// и ответов с очисткой всех индексов.
 fn (mut t Transit) expire_incoming_streams(now_ms i64) {
-	mut expired := []string{}
+	mut expired_req := []string{}
 	for id, ps in t.pending_req_streams {
 		if ps.timeout_at > 0 && now_ms >= ps.timeout_at {
-			expired << id
+			expired_req << id
 		}
 	}
-	for id in expired {
+	mut expired_res := []string{}
+	for id, ps in t.pending_res_streams {
+		if ps.timeout_at > 0 && now_ms >= ps.timeout_at {
+			expired_res << id
+		}
+	}
+	for id in expired_req {
 		if ps := t.pending_req_streams[id] {
-			t.pending_req_streams.delete(id)
 			message := 'Pending request stream ${id} have been closed by timeout ${t.opts.stream_timeout_ms} ms'
 			t.destroy_stream_if_possible(ps.stream, message)
 		}
+		t.remove_pending_request(id)
+	}
+	for id in expired_res {
+		if ps := t.pending_res_streams[id] {
+			message := 'Pending response stream ${id} have been closed by timeout ${t.opts.stream_timeout_ms} ms'
+			t.destroy_stream_if_possible(ps.stream, message)
+			if mut req := t.pending_requests[id] {
+				req.done = true
+				req.success = false
+				req.has_error = true
+				req.err = request_timeout_error({
+					'action': Dyn(req.action)
+					'nodeID': Dyn(req.node_id)
+				})
+			}
+		}
+		t.remove_pending_request(id)
 	}
 }
 
@@ -1005,6 +1071,17 @@ pub fn (mut t Transit) request_handler(payload map[string]Dyn) ! {
 		return
 	}
 
+	// Действие проверяется до разбора потока: чужой запрос к несуществующему
+	// действию не должен выделять поток и пул ещё до ответа «not found».
+	endpoint := t.broker.get_local_action_endpoint(action) or {
+		t.send_response(sender, id, transit_field_map(payload, 'meta'), map[string]Dyn{},
+			Dyn(0), service_not_found_error({
+			'action': Dyn(action)
+			'nodeID': Dyn(t.node_id)
+		}))!
+		return
+	}
+
 	mut stream := &TransitStream(unsafe { nil })
 	if 'stream' in payload {
 		outcome, incoming := t.handle_incoming_request_stream(payload)
@@ -1014,15 +1091,6 @@ pub fn (mut t Transit) request_handler(payload map[string]Dyn) ! {
 		if outcome == .ready {
 			stream = incoming
 		}
-	}
-
-	endpoint := t.broker.get_local_action_endpoint(action) or {
-		t.send_response(sender, id, transit_field_map(payload, 'meta'), map[string]Dyn{},
-			Dyn(0), service_not_found_error({
-			'action': Dyn(action)
-			'nodeID': Dyn(t.node_id)
-		}))!
-		return
 	}
 
 	mut ctx := new_context(none, none)
@@ -1092,6 +1160,42 @@ pub fn (mut t Transit) response_handler(payload map[string]Dyn) {
 
 // ── 7. Входящие потоки ──────────────────────────────────────────────────────
 
+// pool_incoming_stream_packet — сохранить не по порядку пришедший пакет,
+// соблюдая пределы числа и сериализованного размера пакетов в пуле.
+// Возвращает false, если поток отклонён и все его индексы уже очищены.
+fn (mut t Transit) pool_incoming_stream_packet(id string, ps &TransitPendingStream, seq int, payload map[string]Dyn) bool {
+	// V 0.5.2 не передаёт `mut &T` корректно при последующем вызове
+	// другого метода; здесь сам объект пула уже выделен на куче.
+	mut pending := unsafe { ps }
+	packet_bytes := json_encode_any(Dyn(payload)).len
+	chunk_count := if seq in pending.pool { pending.pool.len } else { pending.pool.len + 1 }
+	replaced_bytes := if seq in pending.pool {
+		json_encode_any(Dyn(pending.pool[seq] or { map[string]Dyn{} })).len
+	} else {
+		0
+	}
+	pool_bytes := pending.pool_bytes - replaced_bytes + packet_bytes
+	too_many_chunks := t.opts.max_stream_pool_chunks > 0
+		&& chunk_count > t.opts.max_stream_pool_chunks
+	too_many_bytes := t.opts.max_stream_pool_bytes > 0
+		&& pool_bytes > t.opts.max_stream_pool_bytes
+	if too_many_chunks || too_many_bytes {
+		message := 'Pending stream ${id} exceeded the buffered packet limit'
+		t.destroy_stream_if_possible(pending.stream, message)
+		if mut req := t.pending_requests[id] {
+			req.done = true
+			req.success = false
+			req.has_error = true
+			req.err = moleculer_error(message, 500, 'STREAM_POOL_LIMIT', map[string]Dyn{})
+		}
+		t.remove_pending_request(id)
+		return false
+	}
+	pending.pool[seq] = payload
+	pending.pool_bytes = pool_bytes
+	return true
+}
+
 // handle_incoming_request_stream — сборка входящего потока запроса
 // (JS `_handleIncomingRequestStream(payload)`).
 fn (mut t Transit) handle_incoming_request_stream(payload map[string]Dyn) (TransitStreamOutcome, &TransitStream) {
@@ -1114,7 +1218,7 @@ fn (mut t Transit) handle_incoming_request_stream(payload map[string]Dyn) (Trans
 	}
 	stream := ps.stream
 	if seq > ps.prev_seq + 1 {
-		ps.pool[seq] = payload
+		t.pool_incoming_stream_packet(id, ps, seq, payload)
 		return .waiting, unsafe { nil }
 	}
 	ps.prev_seq = seq
@@ -1126,6 +1230,7 @@ fn (mut t Transit) handle_incoming_request_stream(payload map[string]Dyn) (Trans
 			}
 			stream.end()
 			t.pending_req_streams.delete(id)
+			t.streams.delete(id)
 			return .waiting, unsafe { nil }
 		}
 		stream.write(transit_chunk_from_params(transit_field(payload, 'params')))
@@ -1137,22 +1242,68 @@ fn (mut t Transit) handle_incoming_request_stream(payload map[string]Dyn) (Trans
 	return .waiting, unsafe { nil }
 }
 
+// handle_incoming_request_stream_flag — обёртка для дифференциального
+// проигрывателя (JS `_handleIncomingRequestStream(payload)`).
+//
+// Эталон возвращает `false`, когда пакет не относится к потоку, иначе —
+// объект `Transform` (на проводе он кодируется как `null`: собственных
+// перечислимых полей у него нет). Флаг `true` — «это не пакет потока».
+pub fn (mut t Transit) handle_incoming_request_stream_flag(payload map[string]Dyn) bool {
+	outcome, _ := t.handle_incoming_request_stream(payload)
+	return outcome == .not_stream
+}
+
 // drain_request_stream_pool — разбор «опоздавших» чанков запроса
 // (JS: `while (stream.$pool.has(nextSeq)) … setImmediate(...)`).
 fn (mut t Transit) drain_request_stream_pool(ps &TransitPendingStream) {
+	mut pending := unsafe { ps }
 	mut guard := 0
 	for guard < 1024 {
-		next_seq := ps.prev_seq + 1
-		if next_seq !in ps.pool {
+		next_seq := pending.prev_seq + 1
+		if next_seq !in pending.pool {
 			return
 		}
-		next_packet := ps.pool[next_seq] or { return }
-		ps.pool.delete(next_seq)
+		next_packet := pending.pool[next_seq] or { return }
+		pending.pool_bytes -= json_encode_any(Dyn(next_packet)).len
+		pending.pool.delete(next_seq)
 		t.request_handler(next_packet) or {
 			t.report_transit_error(err, failed_processing_packet)
 		}
 		guard++
 	}
+}
+
+// restore_pending_request_for_stream — восстановить запись ожидания,
+// которой не хватает для разбора входящего потока.
+//
+// Нужна проигрывателю паритета: снимок `pendingRequests` эталона держит
+// живые `Context`/`Promise`, поэтому провод несёт только идентификаторы.
+// Порт заводит по ним запись ожидания, чтобы
+// `handle_incoming_response_stream` мог найти её по `payload.id`.
+pub fn (mut t Transit) restore_pending_request_for_stream(id string, action string, node_id string) bool {
+	if id == '' || action == '' {
+		return false
+	}
+	if id in t.pending_requests {
+		return true
+	}
+	mut ctx := new_context(none, none)
+	ctx.action = action
+	ctx.id = id
+	ctx.node_id = node_id
+	req := &TransitPendingRequest{
+		id:      id
+		action:  action
+		node_id: node_id
+		ctx:     ctx
+	}
+	t.pending_requests[id] = req
+	return true
+}
+
+// handle_incoming_response_stream_pub — обёртка для внешних вызывающих.
+pub fn (mut t Transit) handle_incoming_response_stream_pub(payload map[string]Dyn, id string) bool {
+	return t.handle_incoming_response_stream(payload, id)
 }
 
 // handle_incoming_response_stream — сборка входящего потока ответа
@@ -1167,13 +1318,14 @@ fn (mut t Transit) handle_incoming_response_stream(payload map[string]Dyn, id st
 	if ps == unsafe { nil } {
 		headers := transit_field_map(payload, 'headers')
 		mut stream := new_transit_stream(id, as_bool(headers['$streamObjectMode']))
-		ps = new_transit_pending_stream(str_field(payload, 'sender'), stream, 0)
+		ps = new_transit_pending_stream(str_field(payload, 'sender'), stream,
+			t.now_ms() + t.opts.stream_timeout_ms)
 		t.pending_res_streams[id] = ps
 		t.streams[id] = stream
 	}
 	stream := ps.stream
 	if seq > ps.prev_seq + 1 {
-		ps.pool[seq] = payload
+		t.pool_incoming_stream_packet(id, ps, seq, payload)
 		return true
 	}
 	ps.prev_seq = seq
@@ -1199,14 +1351,16 @@ fn (mut t Transit) handle_incoming_response_stream(payload map[string]Dyn, id st
 
 // drain_response_stream_pool — разбор «опоздавших» чанков ответа.
 fn (mut t Transit) drain_response_stream_pool(ps &TransitPendingStream) {
+	mut pending := unsafe { ps }
 	mut guard := 0
 	for guard < 1024 {
-		next_seq := ps.prev_seq + 1
-		if next_seq !in ps.pool {
+		next_seq := pending.prev_seq + 1
+		if next_seq !in pending.pool {
 			return
 		}
-		next_packet := ps.pool[next_seq] or { return }
-		ps.pool.delete(next_seq)
+		next_packet := pending.pool[next_seq] or { return }
+		pending.pool_bytes -= json_encode_any(Dyn(next_packet)).len
+		pending.pool.delete(next_seq)
 		t.response_handler(next_packet)
 		guard++
 	}
@@ -1272,9 +1426,84 @@ fn transit_error_to_moleculer(err IError) MoleculerError {
 	return moleculer_error(err.msg(), err.code(), '', map[string]Dyn{})
 }
 
+// create_err_from_payload_map — `_createErrFromPayload` как объект провода.
+//
+// Эталон (`references/moleculer/src/transit.js:489-501`) зовёт
+// `regenerator.restore`, а тот для незнакомого имени класса возвращает
+// обычный `Error`: у него нет ни `code`, ни `type`, ни `data`, ни
+// `retryable`, поэтому на проводе остаются только ключи источника.
+// Для известных классов (`MoleculerError` и родня) `recreateError` ставит
+// умолчания, и они попадают в результат.
+pub fn (mut t Transit) create_err_from_payload_map(error_value Dyn, payload map[string]Dyn) Dyn {
+	mut r := t.error_regenerator
+	// `_createErrFromPayload` — это `restore`: по имени класса выбирается
+	// конструктор, который ставит УМОЛЧАНИЯ (`MoleculerError` → `code: 500`,
+	// `ValidationError` → `type: 'VALIDATION_ERROR'`), затем переносятся
+	// внешние поля (`retryable`, `nodeID` отправителя) и стек
+	// (`references/moleculer/src/transit.js:674-676`,
+	// `references/moleculer/src/errors.js:536-548`).
+	sender := str_field(payload, 'sender')
+	plain := transit_plain_error_full(error_value)
+	restored := r.restore(plain, sender)
+	src := as_map(error_value)
+	mut out := map[string]Dyn{}
+	out['name'] = Dyn(restored.name)
+	out['message'] = Dyn(restored.message)
+	// `code` есть только у известных классов: `recreateError` ставит умолчание
+	// (у `MoleculerError` — 500), а `_createDefaultError` для незнакомого имени
+	// строит обычный `Error`, у которого `code` — `undefined`
+	// (`references/moleculer/src/errors.js:520-534`).
+	if restored.error_code != 0 {
+		out['code'] = Dyn(restored.error_code)
+	}
+	if restored.typ != '' {
+		out['type'] = Dyn(restored.typ)
+	}
+	if restored.data.len > 0 {
+		out['data'] = Dyn(restored.data)
+	}
+	// `retryable` появляется только если он был в исходном плоском объекте:
+	// `_restoreExternalFields` копирует его как есть, а `undefined` на проводе
+	// не сериализуется (`references/moleculer/src/errors.js:604-611`).
+	if 'retryable' in src {
+		out['retryable'] = Dyn(restored.retryable)
+	}
+	if restored.node_id != '' {
+		out['nodeID'] = Dyn(restored.node_id)
+	}
+	if restored.stack != '' {
+		out['stack'] = Dyn(restored.stack)
+	}
+	return Dyn(out)
+}
+
+// transit_plain_error_full — полный `plainError` из карты провода: в отличие от
+// `transit_plain_error`, сохраняет имя класса, `retryable`, `nodeID` и стек,
+// потому что `restore` восстанавливает ошибку именно по ним.
+fn transit_plain_error_full(value Dyn) MoleculerError {
+	if value is MoleculerError {
+		return value
+	}
+	m := as_map(value)
+	mut retryable := false
+	if rv := m['retryable'] {
+		retryable = rv is bool && rv
+	}
+	return MoleculerError{
+		name:       str_field(m, 'name')
+		message:    str_field(m, 'message')
+		error_code: as_int(m['code'] or { Dyn(0) })
+		typ:        str_field(m, 'type')
+		data:       as_map(m['data'] or { Dyn(map[string]Dyn{}) })
+		retryable:  retryable
+		node_id:    str_field(m, 'nodeID')
+		stack:      str_field(m, 'stack')
+	}
+}
+
 // create_err_from_payload — восстановление ошибки из payload
 // (JS `_createErrFromPayload(error, payload)`).
-fn (mut t Transit) create_err_from_payload(error_value Dyn, payload map[string]Dyn) MoleculerError {
+pub fn (mut t Transit) create_err_from_payload(error_value Dyn, payload map[string]Dyn) MoleculerError {
 	plain := transit_plain_error(error_value)
 	mut r := t.error_regenerator
 	return r.restore(plain, str_field(payload, 'sender'))
@@ -1282,10 +1511,18 @@ fn (mut t Transit) create_err_from_payload(error_value Dyn, payload map[string]D
 
 // create_payload_error_field — подготовка ошибки к отправке
 // (JS `_createPayloadErrorField(err, payload)`).
-fn (mut t Transit) create_payload_error_field(err MoleculerError, payload map[string]Dyn) Dyn {
+pub fn (mut t Transit) create_payload_error_field(err MoleculerError, payload map[string]Dyn) Dyn {
+	return t.create_payload_error_field_dyn(Dyn(err), payload)
+}
+
+// create_payload_error_field_dyn — то же для ошибки, пришедшей значением
+// (плоский объект из payload). Отличие существенно: у обычного `Error`
+// в эталоне `code`/`type`/`data` остаются `undefined`, и в карту они
+// попадать не должны (`references/moleculer/src/errors.js:559-570`).
+pub fn (mut t Transit) create_payload_error_field_dyn(err Dyn, payload map[string]Dyn) Dyn {
 	_ = payload
 	mut r := t.error_regenerator
-	return Dyn(r.extract_plain_error(err))
+	return Dyn(r.extract_plain_error_map(err))
 }
 
 // transit_plain_error — карта/ошибка → `MoleculerError` (JS `plainError`).
@@ -1370,6 +1607,7 @@ fn (mut t Transit) send_request(mut ctx Context) !&TransitPendingRequest {
 	t.publish(packet) or {
 		t.errors << "Unable to send '${action}' request '${ctx.id}' to ${node_name} node."
 		t.report_transit_error(err, failed_send_request_packet)
+		t.remove_pending_request(ctx.id)
 		req.done = true
 		req.success = false
 		req.has_error = true
@@ -1379,49 +1617,93 @@ fn (mut t Transit) send_request(mut ctx Context) !&TransitPendingRequest {
 	return req
 }
 
+// transit_chunk_parts — разбивает Buffer на куски `maxChunkSize`.
+// Объектные чанки и строки не дробятся: это соответствует Node.js Stream,
+// где ограничение относится к бинарным Buffer-чанкам.
+fn transit_chunk_parts(chunk Dyn, max_size int) []Dyn {
+	if max_size <= 0 {
+		return [chunk]
+	}
+	if chunk is []u8 {
+		data := chunk
+		if data.len <= max_size {
+			return [chunk]
+		}
+		mut out := []Dyn{}
+		for start := 0; start < data.len; start += max_size {
+			end := if start + max_size < data.len { start + max_size } else { data.len }
+			out << Dyn(data[start..end])
+		}
+		return out
+	}
+	return [chunk]
+}
+
 // request_stream_chunk — отправка чанка потока запроса
 // (JS: `pass.on("data", chunk => …)`).
-pub fn (mut t Transit) request_stream_chunk(mut req &TransitPendingRequest, chunk Dyn) ! {
-	req.stream_seq++
-	mut payload := req.base_payload.clone()
-	payload['meta'] = Dyn(map[string]Dyn{})
-	payload['seq'] = Dyn(req.stream_seq)
-	payload['stream'] = Dyn(true)
-	payload['params'] = chunk
-	packet := new_packet(packet_type_request, req.node_id, Dyn(payload))
-	t.publish(packet)!
+pub fn (mut t Transit) request_stream_chunk(req &TransitPendingRequest, chunk Dyn) ! {
+	for part in transit_chunk_parts(chunk, t.opts.max_chunk_size) {
+		mut r := req
+		r.stream_seq++
+		mut payload := r.base_payload.clone()
+		payload['meta'] = Dyn(map[string]Dyn{})
+		payload['seq'] = Dyn(r.stream_seq)
+		payload['stream'] = Dyn(true)
+		payload['params'] = part
+		packet := new_packet(packet_type_request, r.node_id, Dyn(payload))
+		t.publish(packet)!
+	}
+}
+
+// request_stream_chunk_ref — вариант для владельца `&TransitPendingRequest`.
+// В V 0.5.2 `mut &T` в публичной сигнатуре требует указателя на указатель;
+// этот адаптер сохраняет изменяемость записи, но оставляет вызов обычным.
+pub fn (mut t Transit) request_stream_chunk_ref(req &TransitPendingRequest, chunk Dyn) ! {
+	t.request_stream_chunk(req, chunk)!
+}
+
+// request_stream_end_ref — см. `request_stream_chunk_ref`.
+pub fn (mut t Transit) request_stream_end_ref(req &TransitPendingRequest) ! {
+	t.request_stream_end(req)!
+}
+
+// request_stream_error_ref — см. `request_stream_chunk_ref`.
+pub fn (mut t Transit) request_stream_error_ref(req &TransitPendingRequest, err MoleculerError) ! {
+	t.request_stream_error(req, err)!
 }
 
 // request_stream_end — завершение потока запроса (JS: `pass.on("end", …)`).
-pub fn (mut t Transit) request_stream_end(mut req &TransitPendingRequest) ! {
-	req.stream_seq++
-	mut payload := req.base_payload.clone()
+pub fn (mut t Transit) request_stream_end(req &TransitPendingRequest) ! {
+	mut r := req
+	r.stream_seq++
+	mut payload := r.base_payload.clone()
 	payload['meta'] = Dyn(map[string]Dyn{})
-	payload['seq'] = Dyn(req.stream_seq)
+	payload['seq'] = Dyn(r.stream_seq)
 	payload['stream'] = Dyn(false)
 	payload['params'] = Dyn(0)
-	packet := new_packet(packet_type_request, req.node_id, Dyn(payload))
+	packet := new_packet(packet_type_request, r.node_id, Dyn(payload))
 	t.publish(packet)!
-	if req.stream != unsafe { nil } {
-		req.stream.end()
+	if r.stream != unsafe { nil } {
+		r.stream.end()
 	}
 }
 
 // request_stream_error — ошибка потока запроса (JS: `pass.on("error", …)`).
-pub fn (mut t Transit) request_stream_error(mut req &TransitPendingRequest, err MoleculerError) ! {
-	req.stream_seq++
-	mut headers := req.ctx.headers.clone()
-	headers['$streamError'] = t.create_payload_error_field(err, req.base_payload)
-	mut payload := req.base_payload.clone()
+pub fn (mut t Transit) request_stream_error(req &TransitPendingRequest, err MoleculerError) ! {
+	mut r := req
+	r.stream_seq++
+	mut headers := r.ctx.headers.clone()
+	headers['$streamError'] = t.create_payload_error_field(err, r.base_payload)
+	mut payload := r.base_payload.clone()
 	payload['meta'] = Dyn(map[string]Dyn{})
 	payload['headers'] = Dyn(headers)
-	payload['seq'] = Dyn(req.stream_seq)
+	payload['seq'] = Dyn(r.stream_seq)
 	payload['stream'] = Dyn(false)
 	payload['params'] = Dyn(0)
-	packet := new_packet(packet_type_request, req.node_id, Dyn(payload))
+	packet := new_packet(packet_type_request, r.node_id, Dyn(payload))
 	t.publish(packet)!
-	if req.stream != unsafe { nil } {
-		req.stream.fail(err)
+	if r.stream != unsafe { nil } {
+		r.stream.fail(err)
 	}
 }
 
@@ -1429,14 +1711,13 @@ pub fn (mut t Transit) request_stream_error(mut req &TransitPendingRequest, err 
 // (JS: подписки `data`/`end`/`error` на потоке запроса).
 pub fn (mut t Transit) request_with_stream(mut ctx Context, chunks []Dyn, stream_err ?MoleculerError) !&TransitPendingRequest {
 	req := t.request(mut ctx)!
-	mut pending := req
 	for chunk in chunks {
-		t.request_stream_chunk(mut pending, chunk)!
+		t.request_stream_chunk(req, chunk)!
 	}
 	if e := stream_err {
-		t.request_stream_error(mut pending, e)!
+		t.request_stream_error(req, e)!
 	} else {
-		t.request_stream_end(mut pending)!
+		t.request_stream_end(req)!
 	}
 	return req
 }
@@ -1485,6 +1766,7 @@ pub fn (mut t Transit) remove_pending_request(id string) {
 	t.pending_req_streams.delete(id)
 	t.pending_res_streams.delete(id)
 	t.pending_requests.delete(id)
+	t.streams.delete(id)
 }
 
 // remove_pending_request_by_node_id — отклонить запросы к узлу
@@ -1498,10 +1780,7 @@ pub fn (mut t Transit) remove_pending_request_by_node_id(node_id string) {
 		}
 	}
 	for id in stream_ids {
-		if ps := t.pending_req_streams[id] {
-			t.pending_req_streams.delete(id)
-			t.destroy_stream_if_possible(ps.stream, 'Stream closed by ${node_id}')
-		}
+		t.delete_pending_req_stream(id, node_id)
 	}
 
 	mut request_ids := []string{}
@@ -1533,6 +1812,7 @@ pub fn (mut t Transit) delete_pending_req_stream(id string, origin string) {
 		t.pending_req_streams.delete(id)
 		t.destroy_stream_if_possible(ps.stream, 'Stream closed by ${origin}')
 	}
+	t.streams.delete(id)
 }
 
 // delete_pending_res_stream — JS `_deletePendingResStream(id, origin)`.
@@ -1541,6 +1821,7 @@ pub fn (mut t Transit) delete_pending_res_stream(id string, origin string) {
 		t.pending_res_streams.delete(id)
 		t.destroy_stream_if_possible(ps.stream, 'Stream closed by ${origin}')
 	}
+	t.streams.delete(id)
 }
 
 // destroy_stream_if_possible — JS `_destroyStreamIfPossible(stream, msg)`.
@@ -1592,7 +1873,11 @@ pub fn (mut t Transit) send_response_stream(node_id string, id string, meta map[
 		failed_send_response_packet)
 
 	mut seq := 0
+	mut wire_chunks := []Dyn{}
 	for chunk in chunks {
+		wire_chunks << transit_chunk_parts(chunk, t.opts.max_chunk_size)
+	}
+	for chunk in wire_chunks {
 		seq++
 		payload = map[string]Dyn{
 			'id':      Dyn(id)

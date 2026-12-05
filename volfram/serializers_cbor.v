@@ -11,12 +11,18 @@ module volfram
 // Отличия от оригинала:
 //   * `useRecords`/`useTag259ForMaps` не реализуются — сразу канонический
 //     (не-record) режим, как задано опциями по умолчанию в JS;
-//   * теги CBOR при разборе пропускаются (значение тега читается как обычное);
-//   * `Date`, `BigInt`, `RegExp`, `Map`, `Set` и half-float не поддержаны —
-//     для протокола Moleculer они не используются (см. TODO(port)).
+//   * теги CBOR при разборе пропускаются (значение тега читается как обычное),
+//     кроме тега 1 — это `Date`;
+//   * `Date` кодируется тегом 1 (целые секунды эпохи, а с миллисекундами —
+//     float64), как это делает `cbor-x`;
+//   * `BigInt`, `RegExp`, `Map`, `Set` и half-float не поддержаны — для
+//     протокола Moleculer они не используются (см. TODO(port)).
 //
-// TODO(port): поддержать `Date` (тег 1) и `Map` (тег 259), если понадобится
-// совместимость с `cbor-x` в `useTag259ForMaps: true`.
+// TODO(port): поддержать `Map` (тег 259), если понадобится совместимость с
+// `cbor-x` в `useTag259ForMaps: true`.
+
+import math
+import time
 
 const cbor_max_depth = 128
 
@@ -121,6 +127,23 @@ fn (mut w CborWriter) put_value(v Dyn) {
 		w.put_bytes(v)
 		return
 	}
+	if v is time.Time {
+		// cbor-x: `Date` → тег 1 (секунды от эпохи Unix). Целые секунды
+		// кодируются целым, миллисекунды — float64, ровно как в оригинале.
+		w.put_byte(0xc1)
+		if v.nanosecond == 0 {
+			w.put_int(v.unix)
+		} else {
+			// `date.getTime() / 1000` в оригинале: делим ЦЕЛЫЕ миллисекунды,
+			// а не складываем секунды с дробью — иначе младшие биты double
+			// расходятся с JS (0.001 непредставимо, а при сложении с 1.6e9
+			// точность теряется) и байты тега не совпадают.
+			seconds := f64(v.unix_milli()) / 1000.0
+			w.put_byte(0xfb)
+			w.put_u64be(cbor_bits_of_f64(seconds))
+		}
+		return
+	}
 	if v is []Dyn {
 		w.put_head(4, u64(v.len))
 		for item in v {
@@ -161,7 +184,7 @@ mut:
 }
 
 fn (mut r CborReader) need(n int) ! {
-	if r.i + n > r.s.len {
+	if n < 0 || n > r.s.len - r.i {
 		return IError(moleculer_error('Unexpected end of CBOR data', 500,
 			'INVALID_PACKET_DATA', map[string]Dyn{}))
 	}
@@ -218,6 +241,15 @@ fn (mut r CborReader) read_length(additional u8) !u64 {
 		'INVALID_PACKET_DATA', map[string]Dyn{}))
 }
 
+fn (mut r CborReader) read_length_int(additional u8) !int {
+	n := r.read_length(additional)!
+	if n > u64(max_int) || n > u64(r.s.len - r.i) {
+		return IError(moleculer_error('Invalid CBOR length: ${n}', 500, 'INVALID_PACKET_DATA',
+			map[string]Dyn{}))
+	}
+	return int(n)
+}
+
 fn (mut r CborReader) read_value(depth int) !Dyn {
 	if depth > cbor_max_depth {
 		return IError(moleculer_error('CBOR nesting is too deep', 500, 'INVALID_PACKET_DATA',
@@ -235,15 +267,15 @@ fn (mut r CborReader) read_value(depth int) !Dyn {
 		return Dyn(-1 - i64(n))
 	}
 	if major == 2 {
-		n := int(r.read_length(additional)!)
+		n := r.read_length_int(additional)!
 		return Dyn(r.take(n)!)
 	}
 	if major == 3 {
-		n := int(r.read_length(additional)!)
+		n := r.read_length_int(additional)!
 		return Dyn(r.take(n)!.bytestr())
 	}
 	if major == 4 {
-		n := int(r.read_length(additional)!)
+		n := r.read_length_int(additional)!
 		mut arr := []Dyn{cap: n}
 		for _ in 0 .. n {
 			arr << r.read_value(depth + 1)!
@@ -251,7 +283,7 @@ fn (mut r CborReader) read_value(depth int) !Dyn {
 		return Dyn(arr)
 	}
 	if major == 5 {
-		n := int(r.read_length(additional)!)
+		n := r.read_length_int(additional)!
 		mut m := map[string]Dyn{}
 		for _ in 0 .. n {
 			key := r.read_value(depth + 1)!
@@ -264,9 +296,25 @@ fn (mut r CborReader) read_value(depth int) !Dyn {
 		return Dyn(m)
 	}
 	if major == 6 {
-		// тег: пропускаем и читаем значение
-		r.read_length(additional)!
-		return r.read_value(depth + 1)!
+		tag := r.read_length(additional)!
+		inner := r.read_value(depth + 1)!
+		if tag == 1 {
+			// Тег 1 — `Date`: секунды от эпохи Unix (целые или с дробью).
+			if inner is i64 {
+				return Dyn(time.unix_nano(inner * 1_000_000_000))
+			}
+			if inner is f64 {
+				// В double младшие разряды уже потеряны, поэтому миллисекунды
+				// восстанавливаем умножением на 1000 (так же считает JS), а не
+				// вычитанием дробной части — иначе набегает ошибка в наносекундах
+				// (для 1667775587.001 получалось 999928 нс вместо 1000000).
+				return Dyn(time.unix_milli(i64(math.round(inner * 1000.0))))
+			}
+			return IError(moleculer_error('CBOR date tag must wrap a number', 500,
+				'INVALID_PACKET_DATA', map[string]Dyn{}))
+		}
+		// прочие теги: значение тега читается как обычное
+		return inner
 	}
 	// major == 7: простые значения и float
 	if additional == 20 {

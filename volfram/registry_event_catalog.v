@@ -281,8 +281,6 @@ pub mut:
 // Результат отсортирован по `"имя|группа"` — карта в V неупорядочена.
 pub fn (c &EventCatalog) list(opts EventCatalogListOptions) []map[string]Dyn {
 	mut res := []map[string]Dyn{}
-	mut sort_keys := []string{}
-	mut by_key := map[string]map[string]Dyn{}
 	for list in c.events {
 		if opts.skip_internal && list.name.starts_with('$') {
 			continue
@@ -316,13 +314,9 @@ pub fn (c &EventCatalog) list(opts EventCatalogListOptions) []map[string]Dyn {
 				item['endpoints'] = Dyn(eps)
 			}
 		}
-		key := '${list.name}|${list.group}'
-		sort_keys << key
-		by_key[key] = item
-	}
-	sort_keys.sort()
-	for key in sort_keys {
-		res << by_key[key]
+		// Порядок — как в `Map`: порядок вставки, без сортировки
+		// (`this.events.forEach` в `references/moleculer/src/registry/event-catalog.js:272`).
+		res << item
 	}
 	return res
 }

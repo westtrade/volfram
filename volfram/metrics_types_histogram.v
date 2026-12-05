@@ -194,6 +194,13 @@ pub fn new_metric_time_window_quantiles(quantiles []f64, max_age_seconds f64, ag
 
 // rotate — сдвинуть кольцевой буфер на один шаг (JS: rotate()).
 pub fn (mut q MetricTimeWindowQuantiles) rotate() {
+	// Незаполненное окно (нулевое значение структуры) в JS недостижимо:
+	// его всегда создаёт конструктор. В V такое значение может прийти из
+	// восстановленного состояния, поэтому без буфера просто выходим —
+	// иначе `% 0` и обращение к пустому массиву.
+	if q.age_buckets <= 0 || q.ring_buckets.len == 0 {
+		return
+	}
 	q.current_bucket = (q.current_bucket + 1) % q.age_buckets
 	mut b := q.ring_buckets[q.current_bucket]
 	b.clear()
@@ -236,6 +243,17 @@ fn (mut q MetricTimeWindowQuantiles) maybe_rotate(now i64) {
 // add — добавить наблюдение в текущий бакет (JS: add(value)).
 pub fn (mut q MetricTimeWindowQuantiles) add(value f64) {
 	q.maybe_rotate(time.now().unix_milli())
+	// Незаполненное окно — см. `rotate()`: наблюдение записывать некуда,
+	// но и падать нельзя.
+	if q.age_buckets <= 0 || q.ring_buckets.len == 0 {
+		return
+	}
+	// Окно, восстановленное из снимка до первой ротации, держит `-1`
+	// (см. `met_quantile_window_from_dyn`): писать некуда, пока бакет не
+	// выбран. В JS такое состояние недостижимо — конструктор сразу ротирует.
+	if q.current_bucket < 0 || q.current_bucket >= q.ring_buckets.len {
+		q.rotate()
+	}
 	mut b := q.ring_buckets[q.current_bucket]
 	b.add(value)
 	q.ring_buckets[q.current_bucket] = b
@@ -469,7 +487,8 @@ pub fn (mut h MetricHistogram) observe(value f64, labels map[string]Dyn, timesta
 	ts := metric_timestamp_or_now(timestamp)
 	hash := h.hashing_labels(labels)
 
-	mut item := if hash in h.values {
+	is_new := hash !in h.values
+	mut item := if !is_new {
 		h.values[hash]
 	} else {
 		// JS: this.resetItem({ labels: _.pick(labels, labelNames) }, null).
@@ -511,6 +530,9 @@ pub fn (mut h MetricHistogram) observe(value f64, labels map[string]Dyn, timesta
 	}
 
 	h.values[hash] = item
+	if is_new {
+		h.note_value(hash)
+	}
 	// JS: this.changed(value, labels, timestamp).
 	h.changed(Dyn(value), labels, ts)
 	return item
@@ -528,11 +550,10 @@ pub fn (h &MetricHistogram) create_bucket_values() map[string]i64 {
 
 // generate_snapshot — снимок всех наборов меток (JS: generateSnapshot()).
 //
-// Порядок в JS задаётся Map (порядок вставки); в V карта неупорядочена,
-// поэтому ключи сортируются — снимок детерминирован.
+// Порядок в JS задаётся `Map` (порядок вставки), поэтому ключи берутся из
+// `ordered_hashes()` — карта V порядок не хранит.
 pub fn (h &MetricHistogram) generate_snapshot() []MetricHistogramSnapshotValue {
-	mut hashes := h.values.keys()
-	hashes.sort()
+	hashes := ordered_keys(h.MetricBase.value_order, h.values.keys())
 	mut out := []MetricHistogramSnapshotValue{cap: hashes.len}
 	for hash in hashes {
 		out << h.generate_item_snapshot(h.values[hash], hash)
@@ -642,6 +663,9 @@ pub fn (mut h MetricHistogram) reset_all(timestamp i64) {
 // clear — удалить все наборы меток (JS: BaseMetric.clear()).
 pub fn (mut h MetricHistogram) clear() {
 	h.values = map[string]MetricHistogramValue{}
+	h.MetricBase.value_order = []string{}
+	h.MetricBase.value_order_set = map[string]bool{}
+	h.MetricBase.value_order_scanned = 0
 	h.MetricBase.values = map[string]MetricBaseValue{}
 	h.MetricBase.rates = map[string]MetricRates{}
 	h.changed(Dyn(0.0), map[string]Dyn{}, 0)

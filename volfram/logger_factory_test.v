@@ -168,7 +168,9 @@ fn test_get_log_level_first_appender_wins() {
 fn test_get_bindings_key() {
 	f := new_logger_factory(Dyn(0))
 	assert f.get_bindings_key(lf_bindings('n1', 'users', 'api')) == 'n1|users|api'
-	assert f.get_bindings_key(map[string]Dyn{}) == ''
+	// Пустая карта — это `{}` из JS (`!bindings` там ложно для объекта),
+	// поэтому ключ склеивается из трёх пустых полей. См. `get_bindings_key`.
+	assert f.get_bindings_key(map[string]Dyn{}) == '||'
 	// Отсутствующие поля — пустые части.
 	mut partial := map[string]Dyn{}
 	partial['nodeID'] = Dyn('n1')

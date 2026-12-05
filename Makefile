@@ -1,4 +1,4 @@
-.PHONY: all help dev watch test build run prod clean fmt check coverage
+.PHONY: all help dev watch test interop build run prod clean fmt check coverage
 
 # Переменные
 BINARY_NAME = volfram
@@ -12,6 +12,7 @@ help:
 	@echo "Использование:"
 	@echo "  make dev       - Запуск песочницы (playground) с автоперезагрузкой (TDD)"
 	@echo "  make test      - Запуск всех unit-тестов (scripts/run_tests.sh)"
+	@echo "  make interop   - Сквозной тест Volfram <-> Moleculer (scripts/interop/run.sh)"
 	@echo "  make build     - Быстрая сборка для разработки"
 	@echo "  make run       - Сборка и запуск бинарника"
 	@echo "  make prod      - Оптимизированная сборка для продакшена"
@@ -28,6 +29,11 @@ dev:
 # Запуск тестов (обход бага `v test` в read-only VROOT — см. scripts/run_tests.sh)
 test:
 	bash scripts/run_tests.sh
+
+# Сквозной interop-тест с настоящим JS-брокером Moleculer (нужен npm install
+# в references/moleculer; без node_modules тест печатает SKIP и выходит с 0)
+interop:
+	bash scripts/interop/run.sh
 
 # Сборка для разработки (быстрая компиляция, без оптимизации)
 build:
@@ -50,6 +56,7 @@ fmt:
 # Проверка синтаксиса всех .v файлов + тесты (v check в V 0.5.2 отсутствует)
 check:
 	@for f in playground.v volfram/*.v volfram/*/*.v; do \
+		[ -f "$$f" ] || continue; \
 		v -check-syntax "$$f" || exit 1; \
 	done
 	@echo "✓ Синтаксис в порядке"
@@ -58,7 +65,7 @@ check:
 # Очистка
 clean:
 	rm -rf $(BUILD_DIR)
-	rm -f $(BINARY_NAME)
+	@if [ -f "$(BINARY_NAME)" ]; then rm -f "$(BINARY_NAME)"; fi
 	rm -rf .cache
 	rm -rf .tmp
 

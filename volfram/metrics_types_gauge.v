@@ -38,6 +38,9 @@ pub mut:
 	timestamp i64
 	has_rate  bool
 	rate      f64
+	// raw/has_raw — нечисловое значение (JS `gauge.set` кладёт любое).
+	raw     Dyn
+	has_raw bool
 }
 
 // MetricGaugeOptions — опции gauge: `BaseMetricOptions` + `rate`
@@ -114,6 +117,8 @@ pub fn (mut g MetricGauge) reset_all(timestamp i64) {
 		mut item := g.MetricBase.values[hash]
 		item.value = 0.0
 		item.timestamp = ts
+		item.raw = Dyn(0)
+		item.has_raw = false
 		g.MetricBase.values[hash] = item
 	}
 	// JS: this.changed(null, null, timestamp).
@@ -125,6 +130,9 @@ pub fn (mut g MetricGauge) reset_all(timestamp i64) {
 // здесь они лежат отдельно — чистим и карту rate-счётчиков.
 pub fn (mut g MetricGauge) clear() {
 	g.MetricBase.values = map[string]MetricBaseValue{}
+	g.MetricBase.value_order = []string{}
+	g.MetricBase.value_order_set = map[string]bool{}
+	g.MetricBase.value_order_scanned = 0
 	g.MetricBase.rates = map[string]MetricRates{}
 	g.changed(Dyn(0.0), map[string]Dyn{}, 0)
 }
@@ -157,11 +165,10 @@ pub fn (mut g MetricGauge) snapshot() []MetricGaugeSnapshotValue {
 
 // generate_snapshot — снимок из текущих значений (JS: generateSnapshot()).
 //
-// Порядок в JS задаётся Map (порядок вставки); в V карта неупорядочена,
-// поэтому ключи сортируются — снимок детерминирован.
+// Порядок в JS задаётся `Map` (порядок вставки), поэтому ключи берутся из
+// `ordered_hashes()` — карта V порядок не хранит.
 pub fn (g &MetricGauge) generate_snapshot() []MetricGaugeSnapshotValue {
-	mut hashes := g.MetricBase.values.keys()
-	hashes.sort()
+	hashes := g.MetricBase.ordered_hashes()
 	mut out := []MetricGaugeSnapshotValue{cap: hashes.len}
 	for hash in hashes {
 		item := g.MetricBase.values[hash]
@@ -170,6 +177,8 @@ pub fn (g &MetricGauge) generate_snapshot() []MetricGaugeSnapshotValue {
 			value:     item.value
 			labels:    item.labels.clone()
 			timestamp: item.timestamp
+			raw:       item.raw
+			has_raw:   item.has_raw
 		}
 		if hash in g.MetricBase.rates {
 			rate := g.MetricBase.rates[hash]
@@ -197,8 +206,8 @@ pub fn (mut g MetricGauge) to_object() map[string]Dyn {
 // set_any — установить значение из `Dyn` (нужно для `MetricHandle`:
 // `register_gauge(...).set_any(...)` в `register_common_metrics`).
 // Числа приводятся к f64; нечисловое значение даёт 0 (см. `metric_any_to_f64`).
-pub fn (mut g MetricGauge) set_any(value Dyn, labels map[string]Dyn, timestamp i64) {
-	g.set(metric_any_to_f64(value), labels, timestamp)
+pub fn (mut g MetricGauge) set_any(value Dyn, labels map[string]Dyn, timestamp i64) MetricBaseValue {
+	return g.MetricBase.set_value_any(value, labels, timestamp)
 }
 
 // metric_any_to_f64 — значение `Dyn` в f64 для числовых метрик.

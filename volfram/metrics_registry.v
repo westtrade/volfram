@@ -258,7 +258,9 @@ pub fn (mut e MetricRegistryEntry) set_value(value Dyn, labels map[string]Dyn, t
 		return
 	}
 	if e.typ == metric_type_gauge {
-		e.gauge.set(metric_any_to_f64(value), labels, timestamp)
+		// В JS `gauge.set(value, ...)` хранит значение любого типа: в спеке
+		// реестра встречается `set("test.gauge-total", {action:"posts"})`.
+		e.gauge.set_any(value, labels, timestamp)
 		return
 	}
 	if e.typ == metric_type_info {

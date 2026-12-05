@@ -163,12 +163,19 @@ pub fn metric_report_item_from_gauge(mut metric MetricGauge) MetricReportItem {
 	mut values := []MetricReportValue{}
 	for sv in metric.snapshot() {
 		values << MetricReportValue{
-			value:     sv.value
-			has_value: true
+			value: sv.value
+			// `gauge.set(null, …)` в JS даёт `value: null`, а `val(null)` в
+			// Prometheus печатает `NaN`
+			// (`references/moleculer/src/metrics/reporters/prometheus.js:185`).
+			has_value: !(sv.has_raw && is_null(sv.raw))
 			labels:    sv.labels.clone()
 			timestamp: sv.timestamp
 			rate:      sv.rate
 			has_rate:  sv.has_rate
+			// Нечисловое значение gauge (JS `gauge.set({action: "posts"})`):
+			// statsd печатает его как есть — `[object Object]`.
+			raw:     sv.raw
+			has_raw: sv.has_raw
 		}
 	}
 	return MetricReportItem{
@@ -255,6 +262,11 @@ pub fn metric_report_label_value(value Dyn) string {
 	if value is string {
 		return value
 	}
+	if value is NullValue {
+		// JS: `"" + null` → 'null'. Без этой ветки метка печаталась как
+		// `Dyn(volfram.NullValue{})` — внутреннее представление порта.
+		return 'null'
+	}
 	if value is bool {
 		return if value { 'true' } else { 'false' }
 	}
@@ -290,6 +302,12 @@ pub fn metric_report_label_value(value Dyn) string {
 	}
 	if value is f32 {
 		return metric_number_str(f64(value))
+	}
+	if value is map[string]Dyn {
+		// JS `String({})` → '[object Object]'. Gauge принимает значение любого
+		// типа, и StatsD-строка печатает его именно так
+		// (`references/moleculer/test/unit/metrics/reporters/statsd.spec.js:322`).
+		return '[object Object]'
 	}
 	return '${value}'
 }

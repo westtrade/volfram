@@ -198,6 +198,8 @@ pub fn resolve_transporter(opt Dyn) !AnyValue {
 		return invalid_transporter_error(typ)
 	}
 
-	// 4. Всё остальное (число, bool, null) — не транспорт.
-	return invalid_transporter_error(as_string(opt))
+	// 4. Всё остальное (число, bool, null, undefined) — эталон возвращает
+	// `null`, а не бросает: `return null` в конце `resolve`
+	// (`references/moleculer/src/transporters/index.js:69`).
+	return any_value(Dyn(null_value()))
 }

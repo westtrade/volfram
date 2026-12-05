@@ -35,6 +35,7 @@ fn make_console_span(name string, parent_id string, trace_id string, start i64, 
 	return s
 }
 
+// case: unit/tracing/exporters/console.spec.js#01-should-create-with-default-options
 fn test_console_default_options() {
 	e := new_console_trace_exporter(none)
 	assert e.colors
@@ -44,6 +45,7 @@ fn test_console_default_options() {
 	assert e.spans.len == 0
 }
 
+// case: unit/tracing/exporters/console.spec.js#02-should-create-with-custom-options
 fn test_console_custom_options() {
 	e := new_console_trace_exporter({
 		'colors':     Dyn(false)

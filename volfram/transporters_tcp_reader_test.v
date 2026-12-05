@@ -55,14 +55,18 @@ fn (mut c ConnectCounter) on_connect(address string) {
 	c.addrs << address
 }
 
+// case: unit/transporters/tcp/tcp-reader.spec.js#01-check-constructor
 fn test_tcp_reader_default_opts() {
 	o := new_tcp_reader_opts()
 	assert o.port == 0
 	assert o.max_packet_size == tcp_reader_default_max_packet_size
 	assert o.max_packet_size == 1024 * 1024
+	assert o.max_connections == tcp_reader_default_max_connections
+	assert o.max_connections == 32
 	assert o.host == '0.0.0.0'
 }
 
+// case: unit/transporters/tcp/tcp-reader.spec.js#02-should-create-server-listen
 fn test_tcp_reader_listen_random_port() {
 	mut r := new_tcp_reader(Dyn(map[string]Dyn{}), TcpReaderOpts{
 		host: '127.0.0.1'
@@ -186,7 +190,7 @@ fn test_tcp_reader_poll_multiple_frames_in_one_chunk() {
 	assert cap.msgs == ['e1', '']
 }
 
-fn test_tcp_reader_bad_crc_closes_socket() {
+fn test_tcp_reader_bad_crc_drops_data_and_keeps_socket_open() {
 	mut r := new_tcp_reader(Dyn(map[string]Dyn{}), TcpReaderOpts{
 		host: '127.0.0.1'
 	})
@@ -202,7 +206,8 @@ fn test_tcp_reader_bad_crc_closes_socket() {
 	assert r.poll(50) == 0
 	assert r.warnings.len == 1
 	assert r.warnings[0] == 'Packet parser error!'
-	assert r.socket_count() == 0
+	assert r.socket_count() == 1
+	assert !r.clients[0].closed
 	c.close() or {}
 }
 
@@ -232,7 +237,8 @@ fn test_tcp_reader_too_large_packet() {
 	assert r.poll(50) == 0
 	assert r.warnings.len == 1
 	assert r.warnings[0] == 'Packet parser error!'
-	assert r.socket_count() == 0
+	assert r.socket_count() == 1
+	assert !r.clients[0].closed
 	c.close() or {}
 }
 
@@ -251,6 +257,7 @@ fn test_tcp_reader_client_disconnect() {
 	time.sleep(20 * time.millisecond)
 	assert r.poll(50) == 0
 	assert r.socket_count() == 0
+	assert r.clients.len == 0
 	mut found := false
 	for d in r.debugs {
 		if d.starts_with('TCP client disconnected from') {
@@ -275,6 +282,88 @@ fn test_tcp_reader_accept_pending() {
 	assert r.socket_count() == 2
 	c1.close() or {}
 	c2.close() or {}
+}
+
+fn test_tcp_reader_accept_pending_respects_connection_limit() {
+	mut r := new_tcp_reader(Dyn(map[string]Dyn{}), TcpReaderOpts{
+		host:            '127.0.0.1'
+		max_connections: 2
+	})
+	defer {
+		r.close()
+	}
+	port := r.listen()!
+	mut c1 := tcp_reader_test_dial(port)!
+	mut c2 := tcp_reader_test_dial(port)!
+	mut c3 := tcp_reader_test_dial(port)!
+	defer {
+		c1.close() or {}
+		c2.close() or {}
+		c3.close() or {}
+	}
+	assert r.accept_pending(100) == 2
+	assert r.socket_count() == 2
+	assert r.accepted == 2
+	assert r.accept_pending(1) == 0
+}
+
+fn test_tcp_reader_poll_bounds_reads_per_client() {
+	mut cap := &ReaderCapture{}
+	mut r := new_tcp_reader(Dyn(map[string]Dyn{}), TcpReaderOpts{
+		host: '127.0.0.1'
+	})
+	r.hooks.on_incoming = fn [mut cap] (typ string, msg []u8, conn &net.TcpConn) {
+		_ = conn
+		cap.types << typ
+		cap.msgs << msg.bytestr()
+	}
+	defer {
+		r.close()
+	}
+	port := r.listen()!
+	mut c := tcp_reader_test_dial(port)!
+	defer {
+		c.close() or {}
+	}
+	r.accept()!
+	payload := []u8{len: tcp_reader_max_reads_per_poll * 65536 + 1, init: u8(0x5a)}
+	c.write(tcp_reader_test_frame(packet_request_id, payload))!
+	// Одного poll с четырьмя чтениями заведомо не хватает на весь кадр.
+	assert r.poll(50) == 0
+	mut handled := 0
+	for _ in 0 .. 8 {
+		handled += r.poll(50)
+		if handled == 1 {
+			break
+		}
+	}
+	assert handled == 1
+	assert cap.types == ['REQ']
+	assert cap.msgs[0].len == payload.len
+}
+
+fn test_tcp_reader_poll_shares_wait_budget() {
+	mut r := new_tcp_reader(Dyn(map[string]Dyn{}), TcpReaderOpts{
+		host: '127.0.0.1'
+	})
+	defer {
+		r.close()
+	}
+	port := r.listen()!
+	mut c1 := tcp_reader_test_dial(port)!
+	mut c2 := tcp_reader_test_dial(port)!
+	mut c3 := tcp_reader_test_dial(port)!
+	defer {
+		c1.close() or {}
+		c2.close() or {}
+		c3.close() or {}
+	}
+	assert r.accept_pending(100) == 3
+	start := time.sys_mono_now()
+	assert r.poll(60) == 0
+	elapsed_ms := (time.sys_mono_now() - start) / 1_000_000
+	// Старый код ждал read_timeout_ms (100 мс) на каждом из трёх клиентов.
+	assert elapsed_ms < 180
 }
 
 fn test_tcp_reader_close() {
@@ -307,4 +396,26 @@ fn test_tcp_reader_poll_without_clients() {
 	r.listen()!
 	assert r.poll(10) == 0
 	assert r.prune_clients() == 0
+}
+
+// case: unit/transporters/tcp/tcp-reader.spec.js#03-should-reject-on-server-error
+fn test_tcp_reader_listen_error_on_busy_port() {
+	mut first := new_tcp_reader(Dyn(map[string]Dyn{}), TcpReaderOpts{
+		host: '127.0.0.1'
+	})
+	port := first.listen()!
+	mut second := new_tcp_reader(Dyn(map[string]Dyn{}), TcpReaderOpts{
+		host: '127.0.0.1'
+		port: port
+	})
+	mut failed := false
+	second.listen() or {
+		failed = true
+		// JS: `this.logger.warn("TCP server error", err)`.
+		assert second.warnings.len == 1
+		assert second.warnings[0].starts_with('TCP server error:')
+	}
+	assert failed
+	assert !second.listening
+	first.close()
 }

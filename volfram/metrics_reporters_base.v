@@ -162,7 +162,11 @@ pub fn (r &MetricBaseReporter) excludes_list() []string {
 	return mask_list(r.opts.excludes)
 }
 
-// mask_list — `string | []string` из `Dyn` в список строк.
+// mask_list — `string | string[]` из `Dyn` в список строк.
+//
+// Массив приходит и как `[]string`, и как `[]Dyn` (после разбора JSON или
+// конфига): второй вариант раньше терялся, и `includes`/`excludes` из
+// опций-карты молча переставали фильтровать.
 fn mask_list(v Dyn) []string {
 	mut res := []string{}
 	if v is string {
@@ -174,6 +178,14 @@ fn mask_list(v Dyn) []string {
 	if v is []string {
 		for s in v {
 			res << s
+		}
+		return res
+	}
+	if v is []Dyn {
+		for item in v {
+			if item is string {
+				res << item
+			}
 		}
 	}
 	return res

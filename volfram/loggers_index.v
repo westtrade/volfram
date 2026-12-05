@@ -348,16 +348,18 @@ fn logger_base_opts_from_map(m map[string]Dyn) LoggerOpts {
 
 // logger_formatted_opts_from_map — `opt.options` → `FormattedLoggerOpts`.
 //
-// Значения по умолчанию — как у `FormattedLogger` в JS:
-// `{level: 'info', colors: true, moduleColors: false, formatter: 'full',
-// autoPadding: true}`.
+// Значения по умолчанию — как у `FormattedLogger` в JS
+// (`references/moleculer/src/loggers/formatted.js:58-64`):
+// `{colors: true, moduleColors: false, formatter: 'full', objectPrinter: null,
+// autoPadding: false}`; `level`/`createLogger` приходят из `BaseLogger`
+// (`references/moleculer/src/loggers/base.js:41-45`).
 fn logger_formatted_opts_from_map(m map[string]Dyn) FormattedLoggerOpts {
 	mut o := FormattedLoggerOpts{
 		level:         Dyn('info')
 		colors:        true
 		formatter:     'full'
 		module_colors: Dyn(false)
-		auto_padding:  true
+		auto_padding:  false
 	}
 	if v := m['level'] {
 		if is_log_level_value(v) {

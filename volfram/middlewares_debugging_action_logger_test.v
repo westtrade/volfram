@@ -295,3 +295,15 @@ fn test_action_logger_duration_and_request_id() {
 	assert rec.messages[2].starts_with("Response for 'test.ok' is received. Duration: ")
 	assert rec.messages[2].ends_with(' ms')
 }
+// case: unit/middlewares/debugging/action-logger.spec.js#01-should-register-hooks
+fn test_action_logger_registers_created_and_call_hooks() {
+	hooks := action_logger_hooks(ActionLoggerOptions{})
+	assert hooks.created != none
+	// JS: `call` — функция; в V это интерфейсный `wrap_call`.
+	mw := action_logger_middleware(ActionLoggerOptions{})
+	next := fn (action_name Dyn, params ?Dyn, opts Dyn) !AnyValue {
+		return any_value(action_name)
+	}
+	wrapped := mw.wrap_call(next)
+	assert wrapped != unsafe { nil }
+}

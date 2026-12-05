@@ -32,6 +32,10 @@ pub mut:
 	hooks    map[string]map[string][]HookFn
 	// Всё, что не перечислено выше (например, `rest`, `openapi`).
 	extra map[string]Dyn
+	// Действие отключено в схеме (`action: false`). В JS такая запись
+	// пропускается в `_init` — она нужна, чтобы миксин мог убрать
+	// унаследованное действие.
+	disabled bool
 }
 
 // ServiceEventInput — описание подписки на событие в схеме сервиса.
@@ -116,8 +120,8 @@ pub interface ServiceBrokerAPI {
 	dependency_interval() i64
 	call_middleware_hook_sync(hook string, svc Dyn, schema Dyn)
 	call_middleware_hook(hook string, svc Dyn, reverse bool) !
-	add_local_service(svc Dyn) !
-	register_local_service(spec ServiceSpecification) !
+	add_local_service(svc &Service) !
+	register_local_service(svc &Service) !
 	wait_for_services(names []string, timeout i64, interval i64, logger Dyn) !
 	wrap_local_action(handler ActionHandler, action Dyn) ActionHandler
 	wrap_local_method(handler ServiceMethod, method Dyn) ServiceMethod
@@ -233,6 +237,9 @@ pub fn (mut s Service) parse_service_schema(schema ServiceSchema) ! {
 	// Действия.
 	no_service_prefix := as_bool(s.settings['\$noServiceNamePrefix'] or { Dyn(false) })
 	for raw, action_input in sc.actions {
+		if action_input.disabled {
+			continue
+		}
 		inner := s.create_action(action_input, raw, no_service_prefix)!
 		spec.actions[inner.name] = inner
 
@@ -274,7 +281,7 @@ pub fn (mut s Service) init_service() ! {
 		}
 	}
 
-	s.broker.add_local_service(Dyn(0))!
+	s.broker.add_local_service(s)!
 
 	s.broker.call_middleware_hook_sync('serviceCreated', Dyn(0), Dyn(0))
 }
@@ -293,7 +300,7 @@ pub fn (mut s Service) start_service() ! {
 		handler(Dyn(0))!
 	}
 
-	s.broker.register_local_service(s.service_specification.clone())!
+	s.broker.register_local_service(s)!
 
 	s.broker.call_middleware_hook('serviceStarted', Dyn(0), false)!
 }
@@ -354,8 +361,11 @@ pub fn (s &Service) create_event(input ServiceEventInput, name string) !ServiceE
 		return IError(service_schema_error("Missing event handler on '${name}' event in '${s.full_name}' service!", map[string]Dyn{}))
 	}
 
+	// В JS `if (!event.name) event.name = name`: имя из описания события
+	// приоритетнее имени ключа схемы.
+	event_name := as_string(input.extra['name'] or { Dyn('') })
 	mut event := ServiceEvent{
-		name:         name
+		name:         if event_name != '' { event_name } else { name }
 		group:        input.group
 		context:      input.context
 		params:       input.params
@@ -446,9 +456,19 @@ pub fn (s &Service) merge_schemas(mixin_schema ServiceSchema, svc_schema ?Servic
 	res.started = merge_lifecycle(mods.started, res.started)
 	res.stopped = merge_lifecycle(mods.stopped, res.stopped)
 	res.dependencies = merge_uniq_strings(mods.dependencies, res.dependencies)
+	// `mixins` сливаются конкатенацией без повторов
+	// (`mergeSchemaUniqArray`, `references/moleculer/src/service.js:608-610`).
+	res.mixins = merge_uniq_schemas(mods.mixins, res.mixins)
 
 	// Пользовательские слияния и «неизвестные» поля.
 	for key, value in mods.extra {
+		if key == '__hook_phases' || key == '__deps_raw' {
+			// Список зависимостей объединяется без повторов, а записи-объекты
+			// сравниваются по значению (`mergeSchemaUniqArray`,
+			// `references/moleculer/src/service.js:673-681`).
+			res.extra[key] = merge_uniq_dyn(value, res.extra[key] or { Dyn([]Dyn{}) })
+			continue
+		}
 		if merger := res.custom_mergers[key] {
 			res.extra[key] = merger(value, res.extra[key] or { Dyn(0) })
 		} else {
@@ -466,7 +486,9 @@ pub fn (s &Service) merge_schemas(mixin_schema ServiceSchema, svc_schema ?Servic
 pub fn (s &Service) merge_schema_settings(src map[string]Dyn, target map[string]Dyn) map[string]Dyn {
 	mut res := clone_any_map(src)
 	src_secure := as_string_list(src['\$secureSettings'] or { Dyn(0) })
-	target_secure := as_string_list(res['\$secureSettings'] or { Dyn(0) })
+	// в JS берётся `target.$secureSettings`, а не `src`: иначе защищённые
+	// ключи, объявленные только миксином-целью, теряются.
+	target_secure := as_string_list(target['\$secureSettings'] or { Dyn(0) })
 	if src_secure.len > 0 || target_secure.len > 0 {
 		mut merged := src_secure.clone()
 		for v in target_secure {
@@ -529,6 +551,13 @@ pub fn (s &Service) merge_schema_actions(src map[string]ServiceActionInput, targ
 		res[k] = v
 	}
 	for k, v in src {
+		// `action: false` в источнике УДАЛЯЕТ унаследованное действие, а не
+		// просто пропускается при инициализации
+		// (`references/moleculer/src/service.js:723-726`).
+		if v.disabled {
+			res.delete(k)
+			continue
+		}
 		if k in res {
 			res[k] = merge_action_input(v, res[k])
 		} else {
@@ -655,6 +684,57 @@ fn merge_lifecycle(src []LifecycleHook, target []LifecycleHook) []LifecycleHook 
 	mut res := target.clone()
 	res << src
 	return res
+}
+
+// merge_uniq_schemas — объединение списков схем без повторов: сравнение
+// по канонической строке (у функций в схеме общий адрес, поэтому повтор
+// распознаётся).
+fn merge_uniq_schemas(src []ServiceSchema, target []ServiceSchema) []ServiceSchema {
+	mut res := []ServiceSchema{}
+	mut seen := map[string]bool{}
+	for list in [src, target] {
+		for item in list {
+			key := item.name + '\x00' + item.version + '\x00' + item.extra.len.str()
+			if key in seen {
+				continue
+			}
+			seen[key] = true
+			res << item
+		}
+	}
+	return res
+}
+
+// merge_uniq_dyn — объединение без повторов для списков произвольных
+// значений: сравнение идёт по канонической строке, поэтому записи-объекты
+// (`{name, version}`) тоже дедуплицируются.
+fn merge_uniq_dyn(src Dyn, target Dyn) Dyn {
+	mut res := []Dyn{}
+	mut seen := map[string]bool{}
+	// Порядок как `_.uniqWith(_.compact(flatten([src, target])))`: сначала
+	// источник (реальная схема), затем цель (миксин)
+	// (`references/moleculer/src/service.js:668-670`).
+	for list in [src, target] {
+		// Одиночное значение (`dependencies: "math"`) `flatten` превращает
+		// в список из одного элемента.
+		if list is []Dyn {
+			for item in list {
+				key := json_encode_any(item)
+				if key in seen {
+					continue
+				}
+				seen[key] = true
+				res << item
+			}
+		} else if list !is Undef {
+			key := json_encode_any(list)
+			if key !in seen {
+				seen[key] = true
+				res << list
+			}
+		}
+	}
+	return Dyn(res)
 }
 
 // merge_uniq_strings — объединение без повторов (для `dependencies`).

@@ -24,6 +24,7 @@ fn amqp10_tr6_serialize(payload map[string]Dyn, typ string) ![]u8 {
 	return 'frame'.bytes()
 }
 
+// case: unit/transporters/amqp10.spec.js#01-check-constructor-with-string-param
 fn test_amqp10_defaults() {
 	t := new_transporter_amqp10(none)
 	// JS defaults: url "amqp10://guest:guest@localhost:5672", prefetch 1,
@@ -41,6 +42,7 @@ fn test_amqp10_defaults() {
 	assert !t.connected
 }
 
+// case: unit/transporters/amqp10.spec.js#02-check-constructor-with-options
 fn test_amqp10_string_and_map_options() {
 	// Строковые opts — это url.
 	t1 := new_transporter_amqp10(Dyn('amqp10://user:pass@host:1234'))

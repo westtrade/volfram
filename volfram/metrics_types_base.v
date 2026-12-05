@@ -47,6 +47,14 @@ pub mut:
 	value     f64
 	labels    map[string]Dyn
 	timestamp i64
+	// raw/has_raw — значение, не приводимое к числу.
+	//
+	// В JS `gauge.set(value, ...)` кладёт в элемент ЛЮБОЕ значение
+	// (`references/moleculer/src/metrics/types/gauge.js`), а снимок отдаёт его
+	// как есть. Числовое значение живёт в `value` (его читают счётчики и
+	// репортёры), нечисловое — здесь.
+	raw     Dyn
+	has_raw bool
 }
 
 // MetricBaseSnapshotValue — элемент снимка (JS: `{ value, labels, timestamp }`).
@@ -55,6 +63,8 @@ pub mut:
 	value     f64
 	labels    map[string]Dyn
 	timestamp i64
+	raw       Dyn
+	has_raw   bool
 }
 
 // MetricBase — базовая метрика (JS: class BaseMetric).
@@ -75,6 +85,15 @@ pub mut:
 
 	// values — карта значений по хешу меток (JS: Map<string, object>).
 	values map[string]MetricBaseValue
+
+	// value_order — порядок вставки ключей `values`. В JS это `Map`, и
+	// `generateSnapshot()`/`list()` обходят её в порядке вставки; карта V
+	// порядок не хранит, поэтому он ведётся отдельно.
+	value_order []string
+	// value_order_set — O(1)-индекс принадлежности для `note_value`.
+	value_order_set map[string]bool
+	// value_order_scanned — длина уже проиндексированного префикса.
+	value_order_scanned int
 
 	// rates — rate-счётчики по хешу меток для подтипов с `rate: true`
 	// (в JS объект MetricRate живёт внутри элемента values).
@@ -132,6 +151,63 @@ pub fn (b &MetricBase) has(labels map[string]Dyn) bool {
 	return hash in b.values
 }
 
+// note_value — запомнить порядок вставки ключа `values` (JS: порядок `Map`).
+pub fn (mut b MetricBase) note_value(hash string) {
+	// Подтипы исторически очищают публичный срез напрямую. Восстанавливаем
+	// индекс после очистки/переназначения и доиндексируем только новый суффикс.
+	if b.value_order.len == 0 || b.value_order_scanned > b.value_order.len {
+		b.value_order_set = map[string]bool{}
+		b.value_order_scanned = 0
+	}
+	for b.value_order_scanned < b.value_order.len {
+		key := b.value_order[b.value_order_scanned]
+		b.value_order_set[key] = true
+		b.value_order_scanned++
+	}
+	if hash !in b.value_order_set {
+		b.value_order << hash
+		b.value_order_set[hash] = true
+		b.value_order_scanned = b.value_order.len
+	}
+}
+
+// ordered_hashes — ключи `values` в порядке вставки.
+//
+// В JS `values` — `Map`, и `generateSnapshot()` обходит её в порядке
+// вставки (`references/moleculer/src/metrics/types/base.js:174-184`).
+// Ключи, которых нет в `value_order` (заполнение снимком из проигрывателя
+// или прямой доступ к карте), дописываются в конце по возрастанию, чтобы
+// снимок оставался детерминированным.
+pub fn (b &MetricBase) ordered_hashes() []string {
+	return ordered_keys(b.value_order, b.values.keys())
+}
+
+// ordered_keys — порядок вставки для карты, которая лежит не в `MetricBase`.
+//
+// У `MetricInfo` и `MetricHistogram` значения хранятся в собственной карте
+// (`info.values`, `histogram.values`), а порядок вставки ведётся общий —
+// `MetricBase.value_order`. Ключи без записи в порядке дописываются по
+// возрастанию.
+pub fn ordered_keys(order []string, keys []string) []string {
+	mut remaining := map[string]bool{}
+	for key in keys {
+		remaining[key] = true
+	}
+	mut out := []string{cap: keys.len}
+	for key in order {
+		if key in remaining {
+			out << key
+			remaining.delete(key)
+		}
+	}
+	if remaining.len > 0 {
+		mut rest := remaining.keys()
+		rest.sort()
+		out << rest
+	}
+	return out
+}
+
 // reset — сбросить значение по меткам в 0 (JS: reset(labels, timestamp)).
 // В JS метод абстрактный; здесь — обобщённая реализация для базы.
 pub fn (mut b MetricBase) reset(labels map[string]Dyn, timestamp i64) {
@@ -144,7 +220,10 @@ pub fn (mut b MetricBase) reset(labels map[string]Dyn, timestamp i64) {
 	} }
 	item.value = 0.0
 	item.timestamp = ts
+	item.raw = Dyn(0)
+	item.has_raw = false
 	b.values[hash] = item
+	b.note_value(hash)
 	if b.rate_enabled && hash in b.rates {
 		mut rate := b.rates[hash]
 		rate.reset()
@@ -162,6 +241,8 @@ pub fn (mut b MetricBase) reset_all(timestamp i64) {
 		mut item := b.values[hash]
 		item.value = 0.0
 		item.timestamp = ts
+		item.raw = Dyn(0)
+		item.has_raw = false
 		b.values[hash] = item
 		if b.rate_enabled && hash in b.rates {
 			mut rate := b.rates[hash]
@@ -177,6 +258,9 @@ pub fn (mut b MetricBase) reset_all(timestamp i64) {
 // здесь передаются 0.0, пустые метки и 0 — уведомление о факте сброса.
 pub fn (mut b MetricBase) clear() {
 	b.values = map[string]MetricBaseValue{}
+	b.value_order = []string{}
+	b.value_order_set = map[string]bool{}
+	b.value_order_scanned = 0
 	b.changed(Dyn(0.0), map[string]Dyn{}, 0)
 }
 
@@ -221,11 +305,10 @@ pub fn (mut b MetricBase) get_snapshot() []MetricBaseSnapshotValue {
 // generate_snapshot — построить снимок из текущих значений
 // (JS: абстрактный generateSnapshot()).
 //
-// Порядок в JS задаётся Map (порядок вставки); в V карта неупорядочена,
-// поэтому ключи сортируются — снимок детерминирован.
+// Порядок в JS задаётся `Map` (порядок вставки), поэтому ключи берутся из
+// `ordered_hashes()` — карта V порядок не хранит.
 pub fn (b &MetricBase) generate_snapshot() []MetricBaseSnapshotValue {
-	mut hashes := b.values.keys()
-	hashes.sort()
+	hashes := b.ordered_hashes()
 	mut out := []MetricBaseSnapshotValue{cap: hashes.len}
 	for hash in hashes {
 		item := b.values[hash]
@@ -233,6 +316,8 @@ pub fn (b &MetricBase) generate_snapshot() []MetricBaseSnapshotValue {
 			value:     item.value
 			labels:    item.labels.clone()
 			timestamp: item.timestamp
+			raw:       item.raw
+			has_raw:   item.has_raw
 		}
 	}
 	return out
@@ -280,6 +365,7 @@ pub fn (mut b MetricBase) set_value(value f64, labels map[string]Dyn, timestamp 
 		}
 		b.update_rate(hash, value)
 		b.values[hash] = item
+		b.note_value(hash)
 		b.changed(Dyn(value), labels, ts)
 		return item
 	}
@@ -287,14 +373,163 @@ pub fn (mut b MetricBase) set_value(value f64, labels map[string]Dyn, timestamp 
 	mut item := b.values[hash]
 	// Существующий набор: если значение не изменилось — ничего не делаем
 	// (JS gauge.set обновляет timestamp и уведомляет только при изменении).
-	if item.value == value {
+	if !item.has_raw && item.value == value {
 		return item
 	}
 	item.value = value
 	item.timestamp = ts
+	item.raw = Dyn(0)
+	item.has_raw = false
 	b.update_rate(hash, value)
 	b.values[hash] = item
 	b.changed(Dyn(value), labels, ts)
+	return item
+}
+
+// metric_is_number — числовой ли `Dyn` (см. `metric_any_to_f64`).
+pub fn metric_is_number(value Dyn) bool {
+	return value is f64 || value is f32 || value is int || value is i64 || value is i32
+		|| value is i16 || value is i8 || value is u64 || value is u32 || value is u16 || value is u8
+}
+
+// metric_raw_equal — сравнение нечисловых значений gauge без JSON-кодирования.
+// Интерфейсное равенство сохраняет тип; контейнеры сравниваются рекурсивно.
+fn metric_raw_map_equal(a map[string]Dyn, b map[string]Dyn) bool {
+	if a.len != b.len {
+		return false
+	}
+	for key, av in a {
+		bv := b[key] or { return false }
+		if !metric_raw_equal(av, bv) {
+			return false
+		}
+	}
+	return true
+}
+
+fn metric_raw_array_equal(a []Dyn, b []Dyn) bool {
+	if a.len != b.len {
+		return false
+	}
+	for i in 0 .. a.len {
+		if !metric_raw_equal(a[i], b[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+fn metric_raw_equal(a Dyn, b Dyn) bool {
+	if a is map[string]Dyn {
+		return b is map[string]Dyn && metric_raw_map_equal(a, b)
+	}
+	if a is []Dyn {
+		return b is []Dyn && metric_raw_array_equal(a, b)
+	}
+	// Не используем `Dyn == Dyn`: V сравнивает весь интерфейс и для некоторых
+	// типов пытается сгенерировать недопустимое сравнение C-структур.
+	if a is string {
+		return b is string && a == b
+	}
+	if a is bool {
+		return b is bool && a == b
+	}
+	if a is int {
+		return b is int && a == b
+	}
+	if a is i64 {
+		return b is i64 && a == b
+	}
+	if a is i32 {
+		return b is i32 && a == b
+	}
+	if a is i16 {
+		return b is i16 && a == b
+	}
+	if a is i8 {
+		return b is i8 && a == b
+	}
+	if a is u64 {
+		return b is u64 && a == b
+	}
+	if a is u32 {
+		return b is u32 && a == b
+	}
+	if a is u16 {
+		return b is u16 && a == b
+	}
+	if a is u8 {
+		return b is u8 && a == b
+	}
+	if a is f64 {
+		return b is f64 && a == b
+	}
+	if a is f32 {
+		return b is f32 && a == b
+	}
+	if a is []string {
+		return b is []string && a == b
+	}
+	if a is []int {
+		return b is []int && a == b
+	}
+	if a is []i64 {
+		return b is []i64 && a == b
+	}
+	if a is []f64 {
+		return b is []f64 && a == b
+	}
+	if a is []bool {
+		return b is []bool && a == b
+	}
+	if a is NullValue {
+		return b is NullValue
+	}
+	if a is MetricInfoNull {
+		return b is MetricInfoNull
+	}
+	return false
+}
+
+// set_value_any — set со значением произвольного типа (JS `gauge.set`).
+//
+// Числовое значение уходит в `set_value`, нечисловое хранится в `raw`:
+// в JS оно попадает в снимок без преобразования.
+pub fn (mut b MetricBase) set_value_any(value Dyn, labels map[string]Dyn, timestamp i64) MetricBaseValue {
+	if metric_is_number(value) {
+		return b.set_value(metric_any_to_f64(value), labels, timestamp)
+	}
+	ts := metric_timestamp_or_now(timestamp)
+	hash := b.hashing_labels(labels)
+
+	if hash !in b.values {
+		item := MetricBaseValue{
+			value:     0.0
+			labels:    metric_pick_labels(labels, b.label_names)
+			timestamp: ts
+			raw:       value
+			has_raw:   true
+		}
+		// В JS rate-счётчик создаётся вместе с элементом (`item.rate =
+		// new MetricRate(...)`), поэтому снимок gauge показывает `rate: 0`
+		// даже у нечислового значения.
+		b.update_rate(hash, 0.0)
+		b.values[hash] = item
+		b.note_value(hash)
+		b.changed(value, labels, ts)
+		return item
+	}
+
+	mut item := b.values[hash]
+	if item.has_raw && metric_raw_equal(item.raw, value) {
+		return item
+	}
+	item.value = 0.0
+	item.raw = value
+	item.has_raw = true
+	item.timestamp = ts
+	b.values[hash] = item
+	b.changed(value, labels, ts)
 	return item
 }
 

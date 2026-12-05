@@ -23,6 +23,7 @@ fn kafka_tr6_serialize(payload map[string]Dyn, typ string) ![]u8 {
 	return 'frame'.bytes()
 }
 
+// case: unit/transporters/kafka.spec.js#01-check-constructor
 fn test_kafka_defaults() {
 	t := new_transporter_kafka(none)
 	// JS defaults: clientId "moleculer-kafka", bootstrapBrokers null,
@@ -41,6 +42,7 @@ fn test_kafka_defaults() {
 	assert t.prefix == ''
 }
 
+// case: unit/transporters/kafka.spec.js#02-check-constructor-with-string-param
 fn test_kafka_string_options() {
 	// JS: `opts.replace("kafka://", "")` и оборачивание в массив.
 	t1 := new_transporter_kafka(Dyn('kafka://localhost:9092'))
@@ -56,6 +58,8 @@ fn test_kafka_string_options() {
 	assert kafka_strip_protocol('kafka://kafka://x') == 'kafka://x'
 }
 
+// case: unit/transporters/kafka.spec.js#03-check-constructor-with-options
+// case: unit/transporters/kafka.spec.js#04-check-constructor-with-string-bootstrapbrokers-option
 fn test_kafka_map_options() {
 	t := new_transporter_kafka(Dyn(map[string]Dyn{
 		'clientId':         Dyn('my-client')

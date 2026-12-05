@@ -470,6 +470,19 @@ pub fn (mut t Tracer) span_finished(span &Span) {
 	}
 }
 
+// invoke_exporter — раздать произвольный метод экспортёрам (`invokeExporter`).
+//
+// Эталон проверяет `this.exporter` (единственное число), хотя конструктор
+// заполняет `this.exporters`, поэтому метод всегда ничего не делает — порт
+// повторяет это поведение (раздача хуков живёт в `invoke_exporter_started`/
+// `invoke_exporter_finished`). Ссылка:
+// `references/moleculer/src/tracing/tracer.js:240-244`.
+pub fn (t &Tracer) invoke_exporter(method string, args []Dyn) {
+	_ = t
+	_ = method
+	_ = args
+}
+
 // invoke_exporter_started — раздать `spanStarted` всем экспортёрам.
 fn (mut t Tracer) invoke_exporter_started(span &Span) {
 	for mut e in t.exporters {

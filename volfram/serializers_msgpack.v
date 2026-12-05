@@ -13,8 +13,9 @@ module volfram
 //   * `undefined` в V нет: отсутствие ключа — отсутствие пары в карте;
 //   * `null` — маркер `NullValue` (кодируется как MessagePack `nil`);
 //   * float кодируется как float64 (msgpack5 по умолчанию тоже);
-//   * расширенные типы (ext) не поддерживаются — при разборе неизвестного
-//     кода возвращается ошибка `INVALID_PACKET_DATA`.
+//   * из ext-типов поддержан только timestamp (-1): так и msgpack5, и
+//     notepack.io кодируют `Date`. Остальные ext-типы при разборе дают
+//     ошибку `INVALID_PACKET_DATA`.
 //
 // TODO(port): msgpack5 поддерживает пользовательские ext-типы и потоковый
 // парсер; для протокола Moleculer они не используются.
@@ -25,6 +26,8 @@ module volfram
 // (`request for member … in something not a structure or union`) и падает в
 // тестовом режиме — см. `docs/porting-guide.md` §9.
 
+import time
+
 // mp_uint_be — big-endian представление беззнакового числа длиной n байт.
 fn mp_uint_be(value u64, n int) []u8 {
 	mut out := []u8{cap: n}
@@ -34,8 +37,14 @@ fn mp_uint_be(value u64, n int) []u8 {
 	return out
 }
 
-fn mp_head(fix_base u8, size_marker u8, size_bytes int, n int) []u8 {
-	if fix_base != 0 && n < 16 {
+// mp_head — заголовок массива/карты/строки.
+//
+// `fix_max` — верхняя граница «короткой» формы, ВКЛЮЧИТЕЛЬНО: у fixstr это 31
+// (0xa0..0xbf), у fixarray/fixmap — 15 (0x90..0x9f, 0x80..0x8f). Раньше здесь
+// стояло общее `n < 16`, и строка длиной 16..31 уезжала в str8 (`0xd9`), хотя
+// msgpack5 и notepack пишут fixstr; байты на проводе расходились.
+fn mp_head(fix_base u8, size_marker u8, size_bytes int, fix_max int, n int) []u8 {
+	if fix_base != 0 && n <= fix_max {
 		return [fix_base | u8(n)]
 	}
 	if size_bytes == 1 && n < 256 {
@@ -58,7 +67,7 @@ fn mp_head(fix_base u8, size_marker u8, size_bytes int, n int) []u8 {
 
 fn mp_str(s string) []u8 {
 	n := s.len
-	mut out := mp_head(0xa0, 0xd9, 1, n)
+	mut out := mp_head(0xa0, 0xd9, 1, 31, n)
 	if n >= 256 {
 		out = []u8{}
 		out << 0xda
@@ -146,6 +155,72 @@ fn mp_f64(v f64) []u8 {
 	return out
 }
 
+// mp_timestamp — `Date` как MessagePack timestamp (ext-тип -1).
+//
+// Канонический вариант: 32 бита для целых секунд до 2^32-1, 64 бита для
+// наносекунд и неотрицательных секунд до 2^34-1, иначе 96 бит со знаковыми
+// секундами. Без этого V-узел не смог бы обменяться `Date` с JS-узлом.
+fn mp_timestamp(t time.Time) []u8 {
+	nsec := t.nanosecond
+	sec := t.unix
+	if nsec == 0 && sec >= 0 && sec <= 0xffffffff {
+		mut out := []u8{cap: 6}
+		out << 0xd6 // fixext4
+		out << 0xff // тип -1: timestamp
+		out << mp_uint_be(u64(sec), 4)
+		return out
+	}
+	if sec >= 0 && sec < 0x400000000 {
+		mut out := []u8{cap: 10}
+		out << 0xd7 // fixext8
+		out << 0xff
+		out << mp_uint_be((u64(nsec) << 34) | u64(sec), 8)
+		return out
+	}
+	mut out := []u8{cap: 15}
+	out << 0xc7 // ext8
+	out << 12
+	out << 0xff
+	out << mp_uint_be(u64(nsec), 4)
+	out << mp_uint_be(u64(sec), 8)
+	return out
+}
+
+// mp_read_timestamp — ext-тип -1 → `time.Time`.
+fn mp_read_timestamp(data []u8) !time.Time {
+	if data.len == 4 {
+		sec := u64(data[0]) << 24 | u64(data[1]) << 16 | u64(data[2]) << 8 | u64(data[3])
+		return time.unix_nanosecond(i64(sec), 0)
+	}
+	if data.len == 8 {
+		mut value := u64(0)
+		for b in data {
+			value = (value << 8) | u64(b)
+		}
+		nsec := int(value >> 34)
+		if nsec >= 1_000_000_000 {
+			return IError(moleculer_error('Invalid MessagePack timestamp nanoseconds: ${nsec}',
+				500, 'INVALID_PACKET_DATA', map[string]Dyn{}))
+		}
+		sec := i64(value & 0x3ffffffff)
+		return time.unix_nanosecond(sec, nsec)
+	}
+	if data.len == 12 {
+		nsec := u32(data[0]) << 24 | u32(data[1]) << 16 | u32(data[2]) << 8 | u32(data[3])
+		if nsec >= 1_000_000_000 {
+			return IError(moleculer_error('Invalid MessagePack timestamp nanoseconds: ${nsec}',
+				500, 'INVALID_PACKET_DATA', map[string]Dyn{}))
+		}
+		mut value := u64(0)
+		for b in data[4..] {
+			value = (value << 8) | u64(b)
+		}
+		return time.unix_nanosecond(i64(value), int(nsec))
+	}
+	return IError(moleculer_error('Unsupported MessagePack timestamp length: ${data.len}',
+		500, 'INVALID_PACKET_DATA', map[string]Dyn{}))
+}
+
 // msgpack_encode_value — рекурсивное кодирование значения.
 fn msgpack_encode_value(v Dyn) []u8 {
 	if v is NullValue {
@@ -178,6 +253,9 @@ fn msgpack_encode_value(v Dyn) []u8 {
 	if v is map[string]Dyn {
 		return mp_map(v)
 	}
+	if v is time.Time {
+		return mp_timestamp(v)
+	}
 	// Неизвестный тип кодируется как nil: кодировщик не падает, а данные
 	// не теряют остальные поля (в JS msgpack5 бросил бы исключение).
 	return [u8(0xc0)]
@@ -207,10 +285,18 @@ mut:
 }
 
 fn (mut r MsgPackReader) need(n int) ! {
-	if r.i + n > r.s.len {
+	if n < 0 || n > r.s.len - r.i {
 		return IError(moleculer_error('Unexpected end of MessagePack data', 500,
 			'INVALID_PACKET_DATA', map[string]Dyn{}))
 	}
+}
+
+fn (r &MsgPackReader) checked_len(n u64) !int {
+	if n > u64(max_int) || n > u64(r.s.len - r.i) {
+		return IError(moleculer_error('Invalid MessagePack length: ${n}', 500,
+			'INVALID_PACKET_DATA', map[string]Dyn{}))
+	}
+	return int(n)
 }
 
 fn (mut r MsgPackReader) read_byte() !u8 {
@@ -244,6 +330,7 @@ fn (mut r MsgPackReader) read_u64be() !u64 {
 }
 
 fn (mut r MsgPackReader) read_array(n int, depth int) !Dyn {
+	r.need(n)!
 	mut arr := []Dyn{cap: n}
 	for _ in 0 .. n {
 		arr << r.read_value(depth + 1)!
@@ -252,6 +339,8 @@ fn (mut r MsgPackReader) read_array(n int, depth int) !Dyn {
 }
 
 fn (mut r MsgPackReader) read_map(n int, depth int) !Dyn {
+	r.need(n)!
+	r.need(n)!
 	mut m := map[string]Dyn{}
 	for _ in 0 .. n {
 		key := r.read_value(depth + 1)!
@@ -301,15 +390,15 @@ fn (mut r MsgPackReader) read_value(depth int) !Dyn {
 		return Dyn(true)
 	}
 	if code == 0xc4 {
-		n := int(r.read_byte()!)
+		n := r.checked_len(u64(r.read_byte()!))!
 		return Dyn(r.take(n)!)
 	}
 	if code == 0xc5 {
-		n := int(r.read_u16be()!)
+		n := r.checked_len(u64(r.read_u16be()!))!
 		return Dyn(r.take(n)!)
 	}
 	if code == 0xc6 {
-		n := int(r.read_u32be()!)
+		n := r.checked_len(u64(r.read_u32be()!))!
 		return Dyn(r.take(n)!)
 	}
 	if code == 0xca {
@@ -349,32 +438,66 @@ fn (mut r MsgPackReader) read_value(depth int) !Dyn {
 		return Dyn(i64(r.read_u64be()!))
 	}
 	if code == 0xd9 {
-		n := int(r.read_byte()!)
+		n := r.checked_len(u64(r.read_byte()!))!
 		return Dyn(r.take(n)!.bytestr())
 	}
 	if code == 0xda {
-		n := int(r.read_u16be()!)
+		n := r.checked_len(u64(r.read_u16be()!))!
 		return Dyn(r.take(n)!.bytestr())
 	}
 	if code == 0xdb {
-		n := int(r.read_u32be()!)
+		n := r.checked_len(u64(r.read_u32be()!))!
 		return Dyn(r.take(n)!.bytestr())
 	}
 	if code == 0xdc {
-		n := int(r.read_u16be()!)
+		n := r.checked_len(u64(r.read_u16be()!))!
 		return r.read_array(n, depth)!
 	}
 	if code == 0xdd {
-		n := int(r.read_u32be()!)
+		n := r.checked_len(u64(r.read_u32be()!))!
 		return r.read_array(n, depth)!
 	}
 	if code == 0xde {
-		n := int(r.read_u16be()!)
+		n := r.checked_len(u64(r.read_u16be()!))!
 		return r.read_map(n, depth)!
 	}
 	if code == 0xdf {
-		n := int(r.read_u32be()!)
+		n := r.checked_len(u64(r.read_u32be()!))!
 		return r.read_map(n, depth)!
+	}
+	// ext-типы: fixext1/2/4/8/16 и ext8/16/32. Из них нужен только timestamp.
+	if code == 0xd6 || code == 0xd7 || code == 0xd8 {
+		size := if code == 0xd6 {
+			4
+		} else if code == 0xd7 {
+			8
+		} else {
+			16
+		}
+		typ := i8(r.read_byte()!)
+		data := r.take(size)!
+		if typ == -1 {
+			return Dyn(mp_read_timestamp(data)!)
+		}
+		return IError(moleculer_error('Unsupported MessagePack ext type: ${typ}', 500,
+			'INVALID_PACKET_DATA', map[string]Dyn{}))
+	}
+	if code == 0xc7 || code == 0xc8 || code == 0xc9 {
+		len64 := if code == 0xc7 {
+			u64(r.read_byte()!)
+		} else if code == 0xc8 {
+			u64(r.read_u16be()!)
+		} else {
+			u64(r.read_u32be()!)
+		}
+		n := r.checked_len(len64)!
+		typ := i8(r.read_byte()!)
+		data := r.take(n)!
+		if typ == -1 {
+			return Dyn(mp_read_timestamp(data)!)
+		}
+		return IError(moleculer_error('Unsupported MessagePack ext type: ${typ}', 500,
+			'INVALID_PACKET_DATA', map[string]Dyn{}))
 	}
 	return IError(moleculer_error('Unsupported MessagePack code: 0x${code.hex()}', 500,
 		'INVALID_PACKET_DATA', map[string]Dyn{}))
@@ -385,7 +508,7 @@ fn (mut r MsgPackReader) read_value(depth int) !Dyn {
 // компилятор V 0.5.2).
 fn mp_array(arr []Dyn) []u8 {
 	n := arr.len
-	mut out := mp_head(0x90, 0xdc, 2, n)
+	mut out := mp_head(0x90, 0xdc, 2, 15, n)
 	if n >= 65536 {
 		out = []u8{}
 		out << 0xdd
@@ -400,7 +523,7 @@ fn mp_array(arr []Dyn) []u8 {
 // mp_map — кодирование карты.
 fn mp_map(m map[string]Dyn) []u8 {
 	n := m.len
-	mut out := mp_head(0x80, 0xde, 2, n)
+	mut out := mp_head(0x80, 0xde, 2, 15, n)
 	if n >= 65536 {
 		out = []u8{}
 		out << 0xdf

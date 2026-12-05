@@ -37,6 +37,8 @@ pub struct DiscovererHooks {
 pub mut:
 	// nodes — аналог `registry.nodes.toArray()`.
 	nodes ?fn () []&Node
+	// node — прямой O(1) lookup; если не задан, используется совместимый nodes.
+	node ?fn (node_id string) ?&Node
 	// disconnect_node — аналог `registry.nodes.disconnected(nodeID, isUnexpected)`.
 	disconnect_node ?fn (node_id string, is_unexpected bool) bool
 	// delete_node — аналог `registry.nodes.delete(nodeID)`.
@@ -307,12 +309,19 @@ pub fn (mut d DiscovererBase) check_offline_nodes() {
 pub fn (mut d DiscovererBase) heartbeat_received(node_id string, payload map[string]Dyn) ! {
 	mut found := false
 	mut node := &Node(unsafe { nil })
-	nodes := d.nodes_list()
-	for i in 0 .. nodes.len {
-		if nodes[i].id == node_id {
-			node = nodes[i]
+	if lookup := d.hooks.node {
+		if n := lookup(node_id) {
+			node = n
 			found = true
-			break
+		}
+	} else {
+		nodes := d.nodes_list()
+		for i in 0 .. nodes.len {
+			if nodes[i].id == node_id {
+				node = nodes[i]
+				found = true
+				break
+			}
 		}
 	}
 

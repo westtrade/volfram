@@ -67,8 +67,14 @@ pub fn middleware_hook_names(mw &Middleware) []string {
 	if mw.created != unsafe { nil } {
 		names << 'created'
 	}
+	if mw.starting != unsafe { nil } {
+		names << 'starting'
+	}
 	if mw.started != unsafe { nil } {
 		names << 'started'
+	}
+	if mw.stopping != unsafe { nil } {
+		names << 'stopping'
 	}
 	if mw.stopped != unsafe { nil } {
 		names << 'stopped'
@@ -291,7 +297,9 @@ pub fn (m &MiddlewareHandler) call_service_handlers(hook string, service Dyn, re
 fn call_middleware_hook(mw Middleware, hook string, arg Dyn) ! {
 	f := match hook {
 		'created' { mw.created }
+		'starting' { mw.starting }
 		'started' { mw.started }
+		'stopping' { mw.stopping }
 		'stopped' { mw.stopped }
 		'service_created' { mw.service_created }
 		'service_starting' { mw.service_starting }

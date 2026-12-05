@@ -201,13 +201,30 @@ fn node_catalog_snapshot(node &Node, with_services bool) map[string]Dyn {
 	item['client'] = Dyn(node.client)
 	item['metadata'] = Dyn(node.metadata)
 	item['ipList'] = Dyn(node_catalog_strings(node.ip_list))
-	item['port'] = Dyn(node.port)
+	// Поля-«пустышки» в эталоне начинаются с `null` и остаются им до первого
+	// обновления (`references/moleculer/src/registry/node.js:48-49`:
+	// `cpu = null`, `cpuSeq = null`; `port`/`udpAddress`/`offlineSince` тоже
+	// `null` до подключения). В V нет `null` для int/string, поэтому
+	// «не задано» — это 0/'' и на провод оно уходит как `null`.
+	item['port'] = if node.port == 0 {
+		if node.port_undefined { Dyn(Undef{}) } else { Dyn(null_value()) }
+	} else {
+		Dyn(node.port)
+	}
 	item['hostname'] = Dyn(node.hostname)
-	item['udpAddress'] = Dyn(node.udp_address)
-	item['cpu'] = Dyn(node.cpu)
-	item['cpuSeq'] = Dyn(node.cpu_seq)
+	item['udpAddress'] = if node.udp_address == '' {
+		Dyn(null_value())
+	} else {
+		Dyn(node.udp_address)
+	}
+	item['cpu'] = if node.cpu_seq == 0 { Dyn(null_value()) } else { Dyn(node.cpu) }
+	item['cpuSeq'] = if node.cpu_seq == 0 { Dyn(null_value()) } else { Dyn(node.cpu_seq) }
 	item['seq'] = Dyn(node.seq)
-	item['offlineSince'] = Dyn(node.offline_since)
+	item['offlineSince'] = if node.offline_since == 0 {
+		Dyn(null_value())
+	} else {
+		Dyn(node.offline_since)
+	}
 	if with_services {
 		mut services := []Dyn{}
 		for svc in node.services {
